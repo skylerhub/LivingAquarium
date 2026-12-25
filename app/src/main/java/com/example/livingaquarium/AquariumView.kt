@@ -11,111 +11,163 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     val state=GameState(context,wallpaper)
     private val art=Art()
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private data class Swimmer(val kind:Int,var x:Float,var y:Float,var heading:Float,var goal:Float,var timer:Float,var speed:Float,var phase:Float,var face:Float,var hunger:Float)
+    private data class Swimmer(val id:Long,val kind:Int,var x:Float,var y:Float,var heading:Float,var goal:Float,var timer:Float,var speed:Float,var phase:Float,var face:Float)
     private data class Pellet(var x:Float,var y:Float,val premium:Boolean,var age:Float=0f)
     private data class Spark(val x:Float,val y:Float,var life:Float=1f)
+    private data class Falling(val drop:GoldDrop,val x:Float,val y:Float,var age:Float=0f)
     private val fish=mutableListOf<Swimmer>()
     private val pellets=mutableListOf<Pellet>()
     private val sparks=mutableListOf<Spark>()
+    private val falling=mutableListOf<Falling>()
+    private var knownGold=emptySet<String>()
+    private var piles=emptyMap<Int,List<GoldDrop>>()
     private var last=SystemClock.elapsedRealtime()
     private var clock=0f;private var saveClock=0f;private var autoClock=0f
     private var background:Bitmap?=null;private var night=false
     private var rosterKey=""
     private var placementId:String?=null
+    var inspectMode=false
+        set(v){field=v;if(v)placementId=null;invalidate()}
+    var inspect:(Long)->Unit={}
     var feedback:(String)->Unit={}
     var changed:()->Unit={}
     var running=true
         set(v){field=v;last=SystemClock.elapsedRealtime();if(v&&!wallpaper)invalidate()}
-    init {syncFish()}
+    init{state.advance();if(!wallpaper){state.refreshProduction();state.save()};syncFish();refreshPiles(false)}
     private fun syncFish(){
-        val key=state.roster.joinToString(",");if(key==rosterKey)return;rosterKey=key
+        val pets=state.activePets();val key=pets.joinToString(","){it.id.toString()};if(key==rosterKey)return;rosterKey=key
         val pool=fish.toMutableList();fish.clear()
-        for(k in state.roster){val found=pool.indexOfFirst{it.kind==k};if(found>=0)fish.add(pool.removeAt(found))else {
-            val a=Random.nextFloat()*6.283f;fish.add(Swimmer(k,.17f+Random.nextFloat()*.66f,if(k==7||k==12).83f else .19f+Random.nextFloat()*.57f,a,a,1f,Catalog.fish[k].speed*.8f,Random.nextFloat()*6.283f,if(cos(a)>0)1f else -1f,state.hunger))
+        for(pet in pets){val match=pool.indexOfFirst{it.id==pet.id&&it.kind==pet.kind};if(match>=0)fish.add(pool.removeAt(match))else{
+            val k=pet.kind;val a=Random.nextFloat()*6.283f;fish.add(Swimmer(pet.id,k,.17f+Random.nextFloat()*.66f,if(k==7||k==12)(if(wallpaper).74f else .83f) else .19f+Random.nextFloat()*.57f,a,a,1f,Catalog.fish[k].speed*.8f,Random.nextFloat()*6.283f,if(cos(a)>0)1f else -1f))
         }}
     }
-    fun sync(){syncFish();invalidate();changed()}
-    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();autoClock=0f;cancelPlacement();sync()}
-    fun beginPlacement(id:String){placementId=id;feedback("Tap the tank to place ${Catalog.get(id)?.name}");invalidate()}
+    private fun refreshPiles(animate:Boolean){
+        val now=System.currentTimeMillis();val keys=state.drops.map{it.key}.toSet()
+        falling.removeAll{it.drop.key !in keys}
+        if(animate)for(d in state.drops)if(d.key !in knownGold&&now-d.made in 0L..5500L){
+            val f=fish.firstOrNull{it.id==d.fishId}
+            if(f!=null)falling.add(Falling(d,(f.x-cos(f.heading)*.05f).coerceIn(.07f,.93f),f.y))
+        }
+        knownGold=keys;piles=state.drops.groupBy{it.slot}
+    }
+    fun sync(){state.advance();syncFish();refreshPiles(true);if(!wallpaper)state.save();invalidate();changed()}
+    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();knownGold=emptySet();autoClock=0f;cancelPlacement();sync()}
+    fun beginPlacement(id:String){inspectMode=false;placementId=id;feedback("Tap the tank to place ${Catalog.get(id)?.name}");invalidate()}
     fun cancelPlacement(){placementId=null;invalidate()}
     fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false){
         if(wallpaper)return
         if(pellets.size>36){if(!quiet)feedback("Wait for the fish to finish eating");return}
         if(fish.isEmpty()){if(!quiet)feedback("Add a fish from inventory first");return}
-        val premium=state.takeFeed() ?: run {if(!quiet)feedback("Out of food · visit Shop or Care");return}
+        val premium=state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
         repeat(4){pellets.add(Pellet((x+(Random.nextFloat()-.5f)*.09f).coerceIn(.04f,.96f),(y+Random.nextFloat()*.025f).coerceIn(.03f,.86f),premium))}
         changed();invalidate()
     }
+    private fun pileX(slot:Int)=.095f+(slot%6)*.162f
+    private fun pileY(slot:Int)=if(wallpaper){if(slot<6).795f else .847f}else{if(slot<6).914f else .967f}
+    private fun fallPosition(d:Falling):Pair<Float,Float>{
+        val t=(d.age/2.7f).coerceIn(0f,1f);val eased=t*t*(3-2*t)
+        return Pair(d.x+(pileX(d.drop.slot)-d.x)*eased,d.y+(pileY(d.drop.slot)-d.y)*t)
+    }
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(wallpaper)return false
-        if(e.action==MotionEvent.ACTION_DOWN){
-            if(width<=0||height<=0)return true
-            val x=e.x/width;val y=e.y/height;val id=placementId
-            if(id!=null){placementId=null;feedback(state.place(id,x,y));changed();invalidate()}else feed(x,y)
-            return true
-        };return true
+        if(e.action==MotionEvent.ACTION_DOWN&&width>0&&height>0){
+            val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat();val id=placementId
+            if(id!=null){placementId=null;feedback(state.place(id,x,y));sync();return true}
+            if(inspectMode){
+                val f=fish.minByOrNull{hypot((it.x-x)*w,(it.y-y)*h)}
+                if(f!=null&&hypot((f.x-x)*w,(f.y-y)*h)<w*.14f){inspect(f.id)}else feedback("Tap directly on a fish")
+                return true
+            }
+            val drop=falling.minByOrNull{val pos=fallPosition(it);hypot((pos.first-x)*w,(pos.second-y)*h)}
+            if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){feedback(state.collectDrop(drop.drop.key));refreshPiles(false);changed();invalidate();return true}}
+            val slot=piles.keys.minByOrNull{hypot((pileX(it)-x)*w,(pileY(it)-y)*h)}
+            if(slot!=null&&hypot((pileX(slot)-x)*w,(pileY(slot)-y)*h)<w*.105f){feedback(state.collectSlot(slot));refreshPiles(false);changed();invalidate();return true}
+            feed(x,y);return true
+        }
+        return true
     }
-    fun save(){if(!wallpaper){state.hunger=if(fish.isEmpty())65f else fish.map{it.hunger}.average().toFloat();state.save()}}
+    fun save(){if(!wallpaper){state.advance();state.save()}}
     private fun color(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
     private fun step(dt:Float,w:Float,h:Float){
         clock+=dt;saveClock+=dt
-        if(saveClock>=3f){saveClock=0f;if(wallpaper){if(state.reload())syncFish()}else{save();changed()}}
+        if(saveClock>=2f){
+            saveClock=0f
+            if(wallpaper){if(state.reload(true))syncFish()}
+            state.advance();if(!wallpaper)state.refreshProduction();refreshPiles(true)
+            if(!wallpaper){state.save();changed()}
+        }
+        falling.forEach{it.age+=dt};falling.removeAll{it.age>=2.7f}
         if(!wallpaper){
-            val gear=state.gear
-            val decay=if("filter" in gear).035f else -.020f
-            state.quality=(state.quality+dt*decay*fish.size*(if("pump" in gear&&decay<0).5f else 1f)).coerceIn(0f,100f)
-            val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.quality=(state.quality-2f).coerceAtLeast(0f)}}
-            if("auto" in gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(fish.any{it.hunger>35})feed(.5f,.13f,true)}}
+            state.activeHunger(dt)
+            val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
+            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35})feed(.5f,.13f,true)}}
         }
         for(f in fish){
-            val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12
+            val pet=state.pet(f.id) ?: continue
+            val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12;val floor=if(wallpaper).75f else .84f
             f.timer-=dt
-            if(!wallpaper)f.hunger=(f.hunger+dt*.35f).coerceAtMost(100f)
-            val target=if(!wallpaper&&f.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
+            val target=if(!wallpaper&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
             if(target!=null){
                 f.goal=atan2((target.y-f.y)*h,(target.x-f.x)*w)
                 if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
-                    pellets.remove(target);f.hunger=(f.hunger-18).coerceAtLeast(0f);state.eat(target.premium);sparks.add(Spark(f.x,f.y));state.popMessage()?.let{feedback(it)};changed()
+                    pellets.remove(target);state.eat(f.id,target.premium);sparks.add(Spark(f.x,f.y));state.popMessage()?.let{feedback(it)};changed()
                 }
             }else if(f.timer<=0){
-                f.goal+=Random.nextFloat()*2.9f-1.45f;f.timer=.9f+Random.nextFloat()*3f
-                // Tetras loosely align with nearby members of their school.
-                if(f.kind==0){val school=fish.filter{it!==f&&it.kind==0&&hypot(it.x-f.x,(it.y-f.y)*h/w)<.27f};if(school.isNotEmpty()){val a=school.first();f.goal=atan2(sin(a.heading)*.8f+sin(f.goal)*.2f,cos(a.heading)*.8f+cos(f.goal)*.2f)}}
+                f.goal+=Random.nextFloat()*2.4f-1.2f;f.timer=1.2f+Random.nextFloat()*3.4f
+                if(f.kind==0){val school=fish.filter{it!==f&&it.kind==0&&hypot(it.x-f.x,(it.y-f.y)*h/w)<.27f};if(school.isNotEmpty()){val a=school.first();f.goal=atan2(sin(a.heading)*.7f+sin(f.goal)*.3f,cos(a.heading)*.7f+cos(f.goal)*.3f)}}
             }
-            if(f.x<.12f||f.x>.88f||(!bottom&&(f.y<.11f||f.y>.84f)))f.goal=atan2(((if(bottom).84f else .46f)-f.y)*h,(.5f-f.x)*w)
-            if(bottom&&(f.y<.79f||f.y>.89f))f.goal=atan2((.84f-f.y)*h,cos(f.heading)*w*.18f)
-            val delta=atan2(sin(f.goal-f.heading),cos(f.goal-f.heading))
-            f.heading+=delta*(1f-exp(-dt*2.4f))
-            val goalSpeed=s.speed*(if(target!=null)1.65f else .87f+.17f*sin(clock*.8f+f.phase))*(if(!wallpaper&&state.quality<30f).65f else 1f)
-            f.speed+=(goalSpeed-f.speed)*(1f-exp(-dt*3f))
-            f.x=(f.x+cos(f.heading)*f.speed*dt).coerceIn(.075f,.925f)
-            f.y=(f.y+sin(f.heading)*f.speed*dt*w/h).coerceIn(if(bottom).77f else .07f,if(bottom).90f else .9f)
-            f.phase+=dt*(5f+38f*f.speed)
-            val wanted=if(cos(f.heading)>0)1f else -1f
-            f.face+=(wanted-f.face)*(1f-exp(-dt*8f))
+            if(f.x<.12f||f.x>.88f||(!bottom&&(f.y<.11f||f.y>floor)))f.goal=atan2(((if(bottom)floor else .46f)-f.y)*h,(.5f-f.x)*w)
+            if(bottom&&(f.y<floor-.05f||f.y>floor+.05f))f.goal=atan2((floor-f.y)*h,cos(f.heading)*w*.18f)
+            val delta=atan2(sin(f.goal-f.heading),cos(f.goal-f.heading));f.heading+=delta*(1f-exp(-dt*2.1f))
+            val goalSpeed=s.speed*(if(target!=null)1.5f else .78f+.19f*sin(clock*.65f+f.phase))*(if(pet.health<45f).6f else 1f)
+            f.speed+=(goalSpeed-f.speed)*(1f-exp(-dt*2.6f));f.x=(f.x+cos(f.heading)*f.speed*dt).coerceIn(.075f,.925f);f.y=(f.y+sin(f.heading)*f.speed*dt*w/h).coerceIn(if(bottom)floor-.07f else .07f,if(wallpaper)floor+.055f else .90f)
+            f.phase+=dt*(4.2f+36f*f.speed)*(1f+pet.rarity.ordinal*.045f);val wanted=if(cos(f.heading)>0)1f else -1f;f.face+=(wanted-f.face)*(1f-exp(-dt*6f))
         }
         sparks.forEach{it.life-=dt};sparks.removeAll{it.life<=0f}
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);background=null}
+    private fun coin(c:Canvas,x:Float,y:Float,r:Float,rarity:Rarity,flat:Boolean=false){
+        val hh=if(flat)r*.48f else r*.84f
+        color(0xff8e5a1d.toInt());c.drawOval(x-r,y-hh+r*.18f,x+r,y+hh+r*.18f,p)
+        color(Color.WHITE);p.shader=LinearGradient(x,y-hh,x,y+hh,intArrayOf(0xfffff6b0.toInt(),0xffeab34a.toInt(),0xffb87520.toInt()),null,Shader.TileMode.CLAMP);c.drawOval(x-r,y-hh,x+r,y+hh,p);p.shader=null
+        color(if(rarity.ordinal>=3)rarity.tint else 0xfffddd83.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,r*.16f);c.drawOval(x-r*.73f,y-hh*.73f,x+r*.73f,y+hh*.73f,p);p.style=Paint.Style.FILL
+        if(!flat){color(0xff9c641f.toInt());c.drawCircle(x,y,r*.24f,p)}
+    }
     override fun onDraw(c:Canvas){
         super.onDraw(c);val w=width.toFloat();val h=height.toFloat();if(w<1f||h<1f)return
         val now=SystemClock.elapsedRealtime();val dt=((now-last).coerceIn(0,50))/1000f;last=now
         if(running)step(dt,w,h)
         val lamp=state.lampOn&&"lamp" in state.gear
-        if(background==null||night!=lamp){night=lamp;val bw=min(width,720);val bh=(height.toFloat()*bw/width).roundToInt().coerceAtLeast(1);background=art.background(bw,bh,lamp)}
+        if(background==null||night!=lamp){night=lamp;val bw=min(width,720);val bh=(height.toFloat()*bw/width).roundToInt().coerceAtLeast(1);background=art.background(bw,bh,lamp,wallpaper)}
         background?.let{color(Color.WHITE);c.drawBitmap(it,null,RectF(0f,0f,w,h),p)}
-        // Plants stay on the substrate; extra decorations are placed by the player.
-        for(i in 0..4){val x=w*(.03f+i*.24f);art.decor(c,"plant",x,h*(.85f+(i%2)*.035f),w*(.25f+(i%3)*.035f),clock*.6f+i)}
-        for(d in state.placements)art.decor(c,d.id,d.x*w,d.y*h,w*.24f,clock)
-        val n=if("pump" in state.gear)32 else 16
+        // Varied plants and natural rock silhouettes instead of a row of identical plants.
+        val shift=if(wallpaper).12f else 0f
+        art.decor(c,"plant",w*.045f,h*(.84f-shift),w*.26f,clock*.5f)
+        art.decor(c,"wood",w*.19f,h*(.89f-shift),w*.25f,clock)
+        art.decor(c,"plant",w*.35f,h*(.89f-shift),w*.17f,clock*.5f+2)
+        art.decor(c,"cave",w*.70f,h*(.91f-shift),w*.18f)
+        art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4)
+        for(d in state.placements)art.decor(c,d.id,d.x*w,(d.y-shift).coerceAtLeast(.26f)*h,w*.24f,clock)
+        val n=if("pump" in state.gear)32 else 19
         for(i in 0 until n){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
         for(f in fish){
-            val s=Catalog.fish[f.kind];val fSign=if(f.face>=0)1f else -1f;val face=fSign*max(.16f,abs(f.face));val tilt=if(f.kind in listOf(7,8,12,13))0f else (sin(f.heading)*fSign*37f).coerceIn(-40f,40f)
-            art.fish(c,f.kind,f.x*w,f.y*h,s.size*w,f.phase,face,tilt)
+            val pet=state.pet(f.id) ?: continue;val s=Catalog.fish[f.kind];val fSign=if(f.face>=0)1f else -1f;val face=fSign*max(.16f,abs(f.face));val tilt=if(f.kind in listOf(7,8,12,13))0f else (sin(f.heading)*fSign*32f).coerceIn(-36f,36f)
+            art.fish(c,f.kind,f.x*w,f.y*h,s.size*w*(.92f+pet.growth*.002f),f.phase,face,tilt,pet.rarity)
+            if(inspectMode&&!wallpaper){color(pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,s.size*w*.65f,p);p.style=Paint.Style.FILL}
         }
         for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
+        if(state.quality<70f){color(Color.argb(((70f-state.quality)*.8f).toInt(),109,133,78));c.drawRect(0f,0f,w,h,p)}
+        val flying=falling.map{it.drop.key}.toHashSet()
+        for((slot,all) in piles){
+            val ds=all.filter{it.key !in flying};if(ds.isEmpty())continue;val total=ds.sumOf{it.amount};val px=pileX(slot)*w;val py=pileY(slot)*h
+            val rarity=ds.maxByOrNull{it.rarity.ordinal}?.rarity ?: Rarity.COMMON
+            val count=(1+sqrt(ds.size.toFloat())*2).toInt().coerceAtMost(14);val r=w*.017f
+            for(i in 0 until count){val cx=px+(i%3-1)*r*.95f;val cy=py-(i/3)*r*.65f;coin(c,cx,cy,r,rarity,true)}
+            if(!wallpaper){color(0xfff8de91.toInt());p.textSize=w*.026f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText(total.toString(),px,py-r*(count/3+1),p);p.textAlign=Paint.Align.LEFT}
+        }
+        for(f in falling){val pos=fallPosition(f);coin(c,pos.first*w,pos.second*h,w*.024f,f.drop.rarity)}
         for(s in sparks){color(Color.argb((s.life*230).toInt().coerceIn(0,255),246,215,126));p.textSize=w*.034f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText("+XP",s.x*w,s.y*h-(1-s.life)*w*.09f,p);p.textAlign=Paint.Align.LEFT}
-        if(!wallpaper&&placementId!=null){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText("Tap to place decoration",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
+        if(!wallpaper&&(placementId!=null||inspectMode)){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText(if(inspectMode)"Tap a fish to inspect" else "Tap to place decoration",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
         if(!wallpaper&&running){if(state.fps==60)postInvalidateOnAnimation()else postInvalidateDelayed(33)}
     }
 }

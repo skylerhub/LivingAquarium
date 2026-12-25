@@ -14,8 +14,14 @@ class Art {
     private fun stroke(c:Canvas,col:Int,width:Float,block:Path.()->Unit){fill(col);p.style=Paint.Style.STROKE;p.strokeWidth=width;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND;c.drawPath(Path().apply(block),p);p.style=Paint.Style.FILL}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private fun eye(c:Canvas,x:Float,y:Float,r:Float){oval(c,x-r,y-r,x+r,y+r,0xffe2dca8.toInt());oval(c,x-r*.72f,y-r*.72f,x+r*.72f,y+r*.72f,0xff142c3b.toInt());oval(c,x-r*.30f,y-r*.50f,x+r*.10f,y-r*.1f,0xfff5ffff.toInt())}
-    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f) {
-        val s=Catalog.fish[kind];val base=s.color;val dark=mix(base,0xff071e34.toInt(),.60f);val light=mix(base,Color.WHITE,.50f)
+    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON) {
+        val s=Catalog.fish[kind];val base=when(rarity){
+            Rarity.COMMON->s.color
+            Rarity.UNCOMMON->mix(s.color,0xff66e5bf.toInt(),.35f)
+            Rarity.RARE->mix(s.color,0xff67b3ff.toInt(),.66f)
+            Rarity.EPIC->mix(s.color,0xffdd81f7.toInt(),.70f)
+            Rarity.LEGENDARY->mix(s.color,0xffffd062.toInt(),.85f)
+        };val dark=mix(base,0xff071e34.toInt(),.60f);val light=mix(base,Color.WHITE,.50f)
         c.save();c.translate(x,y);c.rotate(tilt);c.scale(size/100f*face,size/100f)
         when(kind){
             7->{ // shrimp segment shell and wriggling swimmerets
@@ -53,11 +59,11 @@ class Art {
                 val tall=kind==3||kind==4||kind==9||kind==6
                 val h=when(kind){3->29f;4,9->34f;6->27f;0->14f;11->17f;else->21f}
                 val longFin=kind==1||kind==2||kind==10
-                val tail=when(kind){1,2->-72f;10->-66f;else->-59f}
-                val wag=sin(phase)*8f;val bend=sin(phase-.8f)*3.5f
+                val tail=(when(kind){1,2->-72f;10->-66f;else->-59f})*(1f+rarity.ordinal*.055f)
+                val wag=sin(phase)*7f;val bend=sin(phase-.8f)*4f;val finStretch=1f+rarity.ordinal*.075f
                 val finColor=if(kind==6)0xfff6d743.toInt() else if(kind==11)0xffc7eaf3.toInt() else base
                 gradient(-25f,0f,tail,0f,intArrayOf(dark,finColor,light))
-                c.drawPath(Path().apply{moveTo(-32f,bend);quadTo(-48f,-8+wag,tail,-h*(if(longFin)1.35f else .85f)+wag);quadTo(tail-8f,wag,tail,h*(if(longFin)1.35f else .85f)+wag);quadTo(-47f,10+wag,-32f,bend);close()},p)
+                c.drawPath(Path().apply{moveTo(-32f,bend);cubicTo(-44f,-3+wag*.3f,tail+5,-h*.9f+wag,tail,-h*(if(longFin)1.35f else .85f)*finStretch+wag);quadTo(tail-7f,wag-h*.32f,tail+4f,wag);quadTo(tail-7f,wag+h*.32f,tail,h*(if(longFin)1.35f else .85f)*finStretch+wag);cubicTo(tail+5,h*.9f+wag,-45f,4+wag*.3f,-32f,bend);close()},p)
                 p.shader=null
                 for(i in 0..5){val a=(i-2.5f)/2.5f;stroke(c,mix(finColor,Color.WHITE,.45f),.7f){moveTo(-35f,bend);quadTo(-50f,wag+a*h*.5f,tail,wag+a*h*(if(longFin)1.15f else .7f))}}
                 val top=when(kind){3->-53f;10->-50f;2->-40f;else->-h-12f}
@@ -76,6 +82,7 @@ class Art {
                 }
                 // A fine scale pattern, subdued enough to retain the identifying markings.
                 for(row in 0..3)for(i in 0..7){val sx=-31f+i*9f+(row%2)*4f;val sy=-h*.7f+row*h*.43f;stroke(c,0x267effff,0.65f){moveTo(sx,sy-2f);quadTo(sx+5f,sy,sx,sy+2f)}}
+                if(rarity.ordinal>=2){for(j in 0..5){val xx=-24+j*10f;val yy=sin(j*.8f)*h*.35f;oval(c,xx-1.5f,yy-1.5f,xx+1.5f,yy+1.5f,rarity.tint)}}
                 stroke(c,0x99ffffff.toInt(),1.4f){moveTo(-25f,-h*.55f);quadTo(4f,-h*.94f,29f,-h*.5f)}
                 c.restore()
                 // Pectoral fin pulses separately from the tail.
@@ -83,6 +90,9 @@ class Art {
                 stroke(c,mix(dark,base,.3f),1.1f){moveTo(25f,-h*.45f);quadTo(20f,0f,25f,h*.55f);moveTo(42f,3f);lineTo(47f,2f)}
                 eye(c,34f,-h*.26f,if(tall)4.7f else 4f)
             }
+        }
+        if(rarity.ordinal>=3){
+            for(i in 0..2){val xx=-45f-i*8f;val yy=sin(phase*.7f+i)*13f;oval(c,xx-1.6f,yy-1.6f,xx+1.6f,yy+1.6f,rarity.tint)}
         }
         c.restore()
     }
@@ -100,14 +110,19 @@ class Art {
             else->{gradient(-26f,-32f,27f,34f,intArrayOf(0xff7cabb6.toInt(),0xff203d53.toInt()));c.drawRoundRect(-32f,-35f,32f,35f,10f,10f,p);oval(c,-18f,-18f,18f,18f,0xff102e43.toInt());oval(c,-12f,-12f,12f,12f,if(id=="lamp")0xffc8baff.toInt() else 0xff76dcbd.toInt());for(i in 0..3)stroke(c,0xff96b2bd.toInt(),2.2f){moveTo(-18f,23+i*2f);lineTo(18f,23+i*2f)}}
         };c.restore()
     }
-    fun thumbnail(c:Canvas,id:String,w:Float,h:Float){gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p);val k=id.toIntOrNull();if(k!=null&&k in Catalog.fish.indices)fish(c,k,w*.52f,h*.52f,min(w*.70f,h*.80f),.7f)else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))}
-    fun background(w:Int,h:Int,night:Boolean):Bitmap {
+    fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON){gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p);val k=id.toIntOrNull();if(k!=null&&k in Catalog.fish.indices)fish(c,k,w*.52f,h*.52f,min(w*.70f,h*.80f),.7f,rarity=rarity)else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))}
+    fun background(w:Int,h:Int,night:Boolean,wallpaper:Boolean=false):Bitmap {
         val b=Bitmap.createBitmap(w.coerceAtLeast(1),h.coerceAtLeast(1),Bitmap.Config.ARGB_8888);val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()
         gradient(0f,0f,wf*.18f,hf,if(night)intArrayOf(0xff425c91.toInt(),0xff172d56.toInt(),0xff071a32.toInt())else intArrayOf(0xff49aeb5.toInt(),0xff1c7086.toInt(),0xff0b3850.toInt(),0xff082b3d.toInt()));c.drawRect(0f,0f,wf,hf,p)
-        val r=Random(22);for(i in 0..7){val x=wf*(i-1)*.18f;path(c,0x11d9ffff){moveTo(x,0f);lineTo(x+wf*.08f,0f);lineTo(x+wf*.52f,hf*.82f);lineTo(x+wf*.36f,hf*.82f);close()}}
-        for(i in 0..18){val x=r.nextFloat()*wf;val y=hf*(.65f+r.nextFloat()*.27f);val radius=wf*(.035f+r.nextFloat()*.10f);oval(c,x-radius,y-radius*.7f,x+radius,y+radius*.7f,0xff164353.toInt())}
-        gradient(0f,hf*.86f,0f,hf,intArrayOf(0xffa99e78.toInt(),0xff655d49.toInt()));c.drawPath(Path().apply{moveTo(0f,hf*.90f);quadTo(wf*.3f,hf*.86f,wf*.6f,hf*.91f);quadTo(wf*.82f,hf*.94f,wf,hf*.88f);lineTo(wf,hf);lineTo(0f,hf);close()},p)
-        for(i in 0..230){val x=r.nextFloat()*wf;val y=hf*(.915f+r.nextFloat()*.085f);val s=wf*(.004f+r.nextFloat()*.011f);oval(c,x,y,x+s,y+s*.55f,if(i%3==0)0xff807963.toInt() else 0xffb4aa86.toInt())}
+        val r=Random(22);val shift=if(wallpaper).12f else 0f
+        for(i in 0..6){
+            val x=wf*(i-1)*.19f;val ray=Path().apply{moveTo(x,0f);lineTo(x+wf*.10f,0f);lineTo(x+wf*.54f,hf*.80f);lineTo(x+wf*.36f,hf*.80f);close()}
+            c.save();c.clipPath(ray);fill(0xffd9ffff.toInt());p.shader=LinearGradient(x,0f,x+wf*.12f,hf*.69f,intArrayOf(0x22ddffff,0x0cc9ffff,0x00ffffff),null,Shader.TileMode.CLAMP);c.drawRect(0f,0f,wf,hf,p);p.shader=null;c.restore()
+        }
+        fill(0xffb5f9f8.toInt());p.shader=RadialGradient(wf*.36f,0f,wf*.9f,intArrayOf(0x28e8ffff,0x00ffffff),null,Shader.TileMode.CLAMP);c.drawRect(0f,0f,wf,hf,p);p.shader=null
+        for(i in 0..18){val x=r.nextFloat()*wf;val y=hf*(.65f-shift+r.nextFloat()*.27f);val radius=wf*(.035f+r.nextFloat()*.10f);oval(c,x-radius,y-radius*.7f,x+radius,y+radius*.7f,0xff164353.toInt())}
+        gradient(0f,hf*(.86f-shift),0f,hf,intArrayOf(0xffa99e78.toInt(),0xff655d49.toInt()));c.drawPath(Path().apply{moveTo(0f,hf*(.90f-shift));quadTo(wf*.3f,hf*(.86f-shift),wf*.6f,hf*(.91f-shift));quadTo(wf*.82f,hf*(.94f-shift),wf,hf*(.88f-shift));lineTo(wf,hf);lineTo(0f,hf);close()},p)
+        for(i in 0..230){val x=r.nextFloat()*wf;val y=hf*(.915f-shift+r.nextFloat()*(.085f+shift));val s=wf*(.004f+r.nextFloat()*.011f);oval(c,x,y,x+s,y+s*.55f,if(i%3==0)0xff807963.toInt() else 0xffb4aa86.toInt())}
         return b
     }
 }

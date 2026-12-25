@@ -21,17 +21,18 @@ object Catalog {
     )
     val other=listOf(
         Item("food","Basic Flakes ×20","Food",1,30,"Common","Four flakes per serving."),
-        Item("premium","Premium Pellets ×20","Food",9,80,"Rare","More XP and coins per bite."),
+        Item("premium","Premium Pellets ×20","Food",9,80,"Rare","More XP and improved fullness."),
         Item("plant","Anubias","Decor",3,100,"Common","Broad lush green leaves."),
         Item("wood","Bonsai Driftwood","Decor",5,250,"Uncommon","Twisting natural branches."),
         Item("cave","Stone Cave","Decor",7,150,"Common","A shelter among layered rocks."),
         Item("coral","Rose Coral","Decor",10,350,"Rare","A branching pink ornament."),
         Item("ruins","Ancient Ruins","Decor",15,800,"Epic","A lost stone arch."),
-        Item("chest","Sunken Treasure","Decor",30,1600,"Legendary","A golden chest on the sand."),
+        Item("chest","Sunken Treasure","Decor",30,1600,"Legendary","Extends gold lifetime to 48h; two chests to 72h."),
         Item("filter","Water Filter","Gear",5,300,"Uncommon","Passively improves water quality."),
         Item("lamp","Moonlight Lamp","Gear",12,450,"Rare","Switches the tank to violet-blue light."),
         Item("pump","Air Pump","Gear",18,600,"Epic","Extra bubbles and slower water decay."),
-        Item("auto","Auto Feeder","Gear",20,1500,"Epic","Feeds hungry fish every 35s while playing.")
+        Item("auto","Auto Feeder","Gear",20,1500,"Epic","Feeds hungry fish every 35s while playing."),
+        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Automatically banks newly produced gold when enabled.")
     )
     val all=fish+other
     fun get(id:String)=all.firstOrNull{it.id==id}

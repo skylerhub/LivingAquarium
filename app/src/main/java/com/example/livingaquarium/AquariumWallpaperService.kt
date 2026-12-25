@@ -29,7 +29,7 @@ class AquariumWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
             frameHandler.removeCallbacks(drawRunnable)
-            if (visible) drawFrame()
+            if (visible) { view?.running = true; drawFrame() } else view?.running = false
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -48,15 +48,15 @@ class AquariumWallpaperService : WallpaperService() {
 
         private fun drawFrame() {
             frameHandler.removeCallbacks(drawRunnable)
-            if (!visible) return
+            if (!visible || view == null) return
             var canvas: android.graphics.Canvas? = null
             try {
-                canvas = surfaceHolder.lockCanvas()
+                if (surfaceHolder.surface.isValid) canvas = surfaceHolder.lockCanvas()
                 if (canvas != null) view?.draw(canvas)
             } catch (_: IllegalArgumentException) {
                 // Surface can disappear while Android is changing wallpapers.
             } finally {
-                if (canvas != null) surfaceHolder.unlockCanvasAndPost(canvas)
+                if (canvas != null) try { surfaceHolder.unlockCanvasAndPost(canvas) } catch (_: IllegalArgumentException) {}
             }
             if (visible) frameHandler.postDelayed(drawRunnable, 33L)
         }
