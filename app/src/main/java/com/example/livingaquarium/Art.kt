@@ -111,6 +111,18 @@ class Art {
         };c.restore()
     }
     fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON){gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p);val k=id.toIntOrNull();if(k!=null&&k in Catalog.fish.indices)fish(c,k,w*.52f,h*.52f,min(w*.70f,h*.80f),.7f,rarity=rarity)else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))}
+    fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String):Bitmap {
+        return if(id==Catalog.DEFAULT_BACKGROUND)background(w,h,night,wallpaper) else SceneArt().render(w,h,id,night,wallpaper)
+    }
+    fun scenePreview(w:Int,h:Int,id:String):Bitmap{
+        val b=sceneBitmap(w,h,false,false,id)
+        if(id==Catalog.DEFAULT_BACKGROUND){
+            val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()
+            decor(c,"plant",wf*.045f,hf*.84f,wf*.26f);decor(c,"wood",wf*.19f,hf*.89f,wf*.25f)
+            decor(c,"plant",wf*.35f,hf*.89f,wf*.17f);decor(c,"cave",wf*.70f,hf*.91f,wf*.18f);decor(c,"plant",wf*.93f,hf*.83f,wf*.29f)
+        }
+        return b
+    }
     fun background(w:Int,h:Int,night:Boolean,wallpaper:Boolean=false):Bitmap {
         val b=Bitmap.createBitmap(w.coerceAtLeast(1),h.coerceAtLeast(1),Bitmap.Config.ARGB_8888);val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()
         gradient(0f,0f,wf*.18f,hf,if(night)intArrayOf(0xff425c91.toInt(),0xff172d56.toInt(),0xff071a32.toInt())else intArrayOf(0xff49aeb5.toInt(),0xff1c7086.toInt(),0xff0b3850.toInt(),0xff082b3d.toInt()));c.drawRect(0f,0f,wf,hf,p)

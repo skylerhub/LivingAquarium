@@ -27,6 +27,7 @@ class MainActivity:Activity(){
     private lateinit var info:TextView
     private lateinit var tankHint:TextView
     private lateinit var inspectButton:TextView
+    private lateinit var feedButton:TextView
     private lateinit var nav:LinearLayout
     private lateinit var tankPanel:LinearLayout
     private var menu:View?=null
@@ -72,7 +73,7 @@ class MainActivity:Activity(){
         tankPanel.addView(tank,LinearLayout.LayoutParams(-1,0,1f))
         val controls=vertical(10).apply{setBackgroundColor(navy)}
         tankHint=text("Tap gold to collect · Tap water to feed",12f,muted).apply{gravity=Gravity.CENTER};controls.addView(tankHint);controls.addView(gap(6))
-        val row=horizontal();addFlex(row,action("Feed",true){tank.inspectMode=false;updateMode();tank.feed()},2)
+        val row=horizontal();feedButton=action("Feed",true){tank.feed()};addFlex(row,feedButton,2)
         inspectButton=action("Inspect"){tank.inspectMode=!tank.inspectMode;updateMode()}
         addFlex(row,inspectButton,2);addFlex(row,action("Wallpaper"){wallpaper()},2);addFlex(row,action("Settings"){settings()},2);controls.addView(row);tankPanel.addView(controls)
         body.addView(tankPanel,FrameLayout.LayoutParams(-1,-1))
@@ -94,7 +95,11 @@ class MainActivity:Activity(){
         inspectButton.text=if(tank.inspectMode)"Done" else "Inspect"
         inspectButton.background=bg(if(tank.inspectMode)gold else 0xff215164.toInt(),12)
         inspectButton.setTextColor(if(tank.inspectMode)navy else mint)
-        tankHint.text=if(tank.inspectMode)"Tap a fish to inspect its stats" else "Tap gold to collect · Tap water to feed"
+        feedButton.isEnabled=!tank.inspectMode
+        feedButton.isClickable=!tank.inspectMode
+        feedButton.background=bg(if(tank.inspectMode)0xff203e49.toInt() else mint,12)
+        feedButton.setTextColor(if(tank.inspectMode)muted else navy)
+        tankHint.text=if(tank.inspectMode)"Tap a fish to inspect · Feeding paused" else "Tap gold to collect · Tap water to feed"
     }
     private fun toast(t:String){Toast.makeText(this,t,Toast.LENGTH_SHORT).show()}
     private fun show(next:String,preserve:Boolean=false){
@@ -131,11 +136,22 @@ class MainActivity:Activity(){
     private fun tabs(parent:LinearLayout,selected:String,onTab:(String)->Unit){
         val row=horizontal()
         for(name in listOf("Fish","Food","Decor","Gear"))addFlex(row,action(name,selected==name){onTab(name)},2)
-        parent.addView(row);parent.addView(gap(12))
+        parent.addView(row);parent.addView(gap(6))
+        parent.addView(action("Backgrounds",selected=="Backgrounds"){onTab("Backgrounds")})
+        parent.addView(gap(12))
     }
     private inner class Picture(id:String,private val rarity:Rarity=Rarity.COMMON):View(this@MainActivity){
         private val art=Art();private val itemId=id
-        override fun onDraw(c:Canvas){super.onDraw(c);art.thumbnail(c,itemId,width.toFloat(),height.toFloat(),rarity)}
+        private val bitmapPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private var image:Bitmap?=null
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);image=null}
+        override fun onDraw(c:Canvas){
+            super.onDraw(c);if(width<1||height<1)return
+            if(Catalog.get(itemId)?.group=="Backgrounds"){
+                if(image==null){val w=width.coerceAtMost(720);val h=(height.toFloat()*w/width).toInt().coerceAtLeast(1);image=art.scenePreview(w,h,itemId)}
+                image?.let{c.drawBitmap(it,null,RectF(0f,0f,width.toFloat(),height.toFloat()),bitmapPaint)}
+            }else art.thumbnail(c,itemId,width.toFloat(),height.toFloat(),rarity)
+        }
     }
     private fun cards(parent:LinearLayout,items:List<Item>,inventoryMode:Boolean){
         if(items.isEmpty()){parent.addView(text("Nothing here yet. Visit the shop to collect items.",15f,muted));return}
@@ -172,12 +188,60 @@ class MainActivity:Activity(){
             parent.addView(row)
         }
     }
-    private fun shop(p:LinearLayout){heading(p,"Aquarium shop","Collect species and unlock new items as you level up.");tabs(p,shopCategory){shopCategory=it;show("Shop")};if(shopCategory=="Fish"){p.addView(text("Every fish purchase: 60% Common · 25% Uncommon · 10% Rare · 4% Epic · 1% Legendary",12f,muted));p.addView(gap(12))};cards(p,Catalog.all.filter{it.group==shopCategory}.sortedBy{it.level},false)}
+    private fun shop(p:LinearLayout){
+        heading(p,"Aquarium shop","Collect species and unlock new items as you level up.")
+        tabs(p,shopCategory){shopCategory=it;show("Shop")}
+        if(shopCategory=="Backgrounds"){backgroundCards(p,false);return}
+        if(shopCategory=="Fish"){p.addView(text("Every fish purchase: 60% Common · 25% Uncommon · 10% Rare · 4% Epic · 1% Legendary",12f,muted));p.addView(gap(12))}
+        cards(p,Catalog.all.filter{it.group==shopCategory}.sortedBy{it.level},false)
+    }
     private fun inventory(p:LinearLayout){
-        heading(p,"Your collection","Tank ${game.activePets().size}/${game.capacity()} creatures · ${game.placements.size}/12 decorations");tabs(p,invCategory){invCategory=it;show("Items")}
+        heading(p,"Your collection","Tank ${game.activePets().size}/${game.capacity()} creatures · ${game.placements.size}/12 decorations")
+        tabs(p,invCategory){invCategory=it;show("Items")}
         if(invCategory=="Fish"){individualCards(p);return}
+        if(invCategory=="Backgrounds"){backgroundCards(p,true);return}
         val items=Catalog.all.filter{it.group==invCategory&&(when(it.group){"Decor"->game.count(it.id)>0||game.active(it.id)>0;"Food"->true;else->it.id in game.gear})}
         cards(p,items,true)
+    }
+    private fun backgroundCards(p:LinearLayout,ownedOnly:Boolean){
+        p.addView(text(if(ownedOnly)"Choose a background you own. Switching is free." else "Unlock new scenery, preview it and use it in the game and wallpaper.",14f,muted))
+        p.addView(gap(8));p.addView(text("Owned ${game.ownedBackgrounds.size}/${Catalog.backgrounds.size}  ·  Equipped: ${Catalog.get(game.backgroundId)?.name}",12f,mint,true));p.addView(gap(12))
+        val list=Catalog.backgrounds.filter{!ownedOnly||it.id in game.ownedBackgrounds}
+        for(pair in list.chunked(2)){
+            val row=horizontal().apply{gravity=Gravity.TOP}
+            for(item in pair){
+                val equipped=game.backgroundId==item.id;val owned=item.id in game.ownedBackgrounds;val locked=!owned&&game.level<item.level
+                val card=vertical(9).apply{background=bg(tile,15,if(equipped)mint else 0xff275264.toInt())}
+                val pic=Picture(item.id).apply{background=bg(panel,12);clipToOutline=true;contentDescription="Preview ${item.name}";isClickable=true;isFocusable=true;setOnClickListener{previewBackground(item)}}
+                card.addView(pic,LinearLayout.LayoutParams(-1,dp(148)))
+                card.addView(gap(7));card.addView(text(item.name,15f,white,true).apply{minLines=2;maxLines=2})
+                card.addView(text(when{equipped->"EQUIPPED";owned->"OWNED";locked->"UNLOCK AT LV ${item.level}";else->"AVAILABLE"},11f,if(locked)muted else mint,true));card.addView(gap(5))
+                card.addView(text(item.description,12f,muted).apply{minLines=3;maxLines=3});card.addView(gap(7))
+                card.addView(text(if(owned)"Free to switch" else "${item.price} gold",13f,gold,true));card.addView(gap(5))
+                val label=when{equipped->"Equipped";owned->"Equip";locked->"Locked · Lv ${item.level}";else->"Buy & equip"}
+                val enabled=!equipped&&(owned||(!locked&&game.coins>=item.price))
+                card.addView(action(label,!equipped,enabled){applyBackground(item)})
+                card.addView(gap(5));card.addView(action("Preview"){previewBackground(item)})
+                row.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),dp(12))})
+            }
+            if(pair.size==1)row.addView(View(this),LinearLayout.LayoutParams(0,1,1f));p.addView(row)
+        }
+    }
+    private fun applyBackground(item:Item){
+        val result=if(item.id in game.ownedBackgrounds)game.equipBackground(item.id) else game.buy(item)
+        toast(result);tank.sync();show(page,true)
+    }
+    private fun previewBackground(item:Item){
+        val owned=item.id in game.ownedBackgrounds;val equipped=game.backgroundId==item.id
+        val allowed=!equipped&&(owned||(game.level>=item.level&&game.coins>=item.price))
+        val content=vertical(12)
+        content.addView(Picture(item.id).apply{background=bg(panel,12);clipToOutline=true;contentDescription=item.name},LinearLayout.LayoutParams(-1,dp(290)))
+        content.addView(gap(10));content.addView(text(item.description,14f,white));content.addView(gap(7))
+        content.addView(text(when{equipped->"Currently equipped";owned->"Owned · free to switch";game.level<item.level->"Unlocks at level ${item.level} · ${item.price} gold";game.coins<item.price->"Not enough gold · ${item.price} required";else->"${item.price} gold"},13f,gold,true))
+        val scroll=ScrollView(this);scroll.addView(content)
+        val builder=AlertDialog.Builder(this).setTitle(item.name).setView(scroll).setNegativeButton("Close",null)
+        if(allowed)builder.setPositiveButton(if(owned)"Equip" else "Buy & equip"){_,_->applyBackground(item)}
+        builder.show()
     }
     private fun individualCards(p:LinearLayout){
         val pets=game.pets.sortedWith(compareBy<Pet>{!it.active}.thenByDescending{it.rarity.ordinal}.thenBy{it.id})

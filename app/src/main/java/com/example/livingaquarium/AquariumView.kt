@@ -23,7 +23,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     private var piles=emptyMap<Int,List<GoldDrop>>()
     private var last=SystemClock.elapsedRealtime()
     private var clock=0f;private var saveClock=0f;private var autoClock=0f
-    private var background:Bitmap?=null;private var night=false
+    private var background:Bitmap?=null;private var night=false;private var renderedTheme=""
     private var rosterKey=""
     private var placementId:String?=null
     var inspectMode=false
@@ -56,6 +56,8 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     fun cancelPlacement(){placementId=null;invalidate()}
     fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false){
         if(wallpaper)return
+        // Inspect is an exclusive mode: no taps, buttons or auto-feeder may create food.
+        if(inspectMode||placementId!=null){if(!quiet)feedback("Finish inspecting or placing first");return}
         if(pellets.size>36){if(!quiet)feedback("Wait for the fish to finish eating");return}
         if(fish.isEmpty()){if(!quiet)feedback("Add a fish from inventory first");return}
         val premium=state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
@@ -99,14 +101,18 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         falling.forEach{it.age+=dt};falling.removeAll{it.age>=2.7f}
         if(!wallpaper){
             state.activeHunger(dt)
+        }
+        // Freeze already-dropped pellets and the auto-feeder during inspection.
+        // Existing food is preserved and resumes after exiting inspection.
+        if(!wallpaper&&!inspectMode){
             val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
-            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35})feed(.5f,.13f,true)}}
+            if(placementId==null&&"auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35})feed(.5f,.13f,true)}}
         }
         for(f in fish){
             val pet=state.pet(f.id) ?: continue
             val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12;val floor=if(wallpaper).75f else .84f
             f.timer-=dt
-            val target=if(!wallpaper&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
+            val target=if(!wallpaper&&!inspectMode&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
             if(target!=null){
                 f.goal=atan2((target.y-f.y)*h,(target.x-f.x)*w)
                 if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
@@ -138,15 +144,22 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         val now=SystemClock.elapsedRealtime();val dt=((now-last).coerceIn(0,50))/1000f;last=now
         if(running)step(dt,w,h)
         val lamp=state.lampOn&&"lamp" in state.gear
-        if(background==null||night!=lamp){night=lamp;val bw=min(width,720);val bh=(height.toFloat()*bw/width).roundToInt().coerceAtLeast(1);background=art.background(bw,bh,lamp,wallpaper)}
+        val chosen=state.backgroundId
+        if(background==null||night!=lamp||renderedTheme!=chosen){
+            night=lamp;renderedTheme=chosen
+            val bw=min(width,720);val bh=(height.toFloat()*bw/width).roundToInt().coerceAtLeast(1)
+            background=art.sceneBitmap(bw,bh,lamp,wallpaper,chosen)
+        }
         background?.let{color(Color.WHITE);c.drawBitmap(it,null,RectF(0f,0f,w,h),p)}
         // Varied plants and natural rock silhouettes instead of a row of identical plants.
         val shift=if(wallpaper).12f else 0f
+        if(chosen==Catalog.DEFAULT_BACKGROUND){
         art.decor(c,"plant",w*.045f,h*(.84f-shift),w*.26f,clock*.5f)
         art.decor(c,"wood",w*.19f,h*(.89f-shift),w*.25f,clock)
         art.decor(c,"plant",w*.35f,h*(.89f-shift),w*.17f,clock*.5f+2)
         art.decor(c,"cave",w*.70f,h*(.91f-shift),w*.18f)
         art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4)
+        }
         for(d in state.placements)art.decor(c,d.id,d.x*w,(d.y-shift).coerceAtLeast(.26f)*h,w*.24f,clock)
         val n=if("pump" in state.gear)32 else 19
         for(i in 0 until n){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
@@ -155,7 +168,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             art.fish(c,f.kind,f.x*w,f.y*h,s.size*w*(.92f+pet.growth*.002f),f.phase,face,tilt,pet.rarity)
             if(inspectMode&&!wallpaper){color(pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,s.size*w*.65f,p);p.style=Paint.Style.FILL}
         }
-        for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
+        if(!inspectMode)for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
         if(state.quality<70f){color(Color.argb(((70f-state.quality)*.8f).toInt(),109,133,78));c.drawRect(0f,0f,w,h,p)}
         val flying=falling.map{it.drop.key}.toHashSet()
         for((slot,all) in piles){
@@ -167,7 +180,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         for(f in falling){val pos=fallPosition(f);coin(c,pos.first*w,pos.second*h,w*.024f,f.drop.rarity)}
         for(s in sparks){color(Color.argb((s.life*230).toInt().coerceIn(0,255),246,215,126));p.textSize=w*.034f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText("+XP",s.x*w,s.y*h-(1-s.life)*w*.09f,p);p.textAlign=Paint.Align.LEFT}
-        if(!wallpaper&&(placementId!=null||inspectMode)){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText(if(inspectMode)"Tap a fish to inspect" else "Tap to place decoration",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
+        if(!wallpaper&&(placementId!=null||inspectMode)){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText(if(inspectMode)"Inspect mode · feeding paused" else "Tap to place decoration",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
         if(!wallpaper&&running){if(state.fps==60)postInvalidateOnAnimation()else postInvalidateDelayed(33)}
     }
 }

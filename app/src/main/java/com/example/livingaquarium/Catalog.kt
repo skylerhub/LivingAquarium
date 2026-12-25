@@ -34,7 +34,18 @@ object Catalog {
         Item("auto","Auto Feeder","Gear",20,1500,"Epic","Feeds hungry fish every 35s while playing."),
         Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Automatically banks newly produced gold when enabled.")
     )
-    val all=fish+other
+    const val DEFAULT_BACKGROUND="bg_classic"
+    val backgrounds=listOf(
+        Item(DEFAULT_BACKGROUND,"Classic Aquarium","Backgrounds",1,0,"Common","The original blue planted aquarium."),
+        Item("bg_amazon","Amazon River","Backgrounds",3,220,"Common","Emerald water, river roots and lush reeds."),
+        Item("bg_reef","Coral Garden","Backgrounds",7,500,"Uncommon","Colorful branching coral and tropical blue water."),
+        Item("bg_lagoon","Sapphire Lagoon","Backgrounds",12,850,"Rare","Sunlit turquoise water and pale rippling sand."),
+        Item("bg_cave","Moonlit Cavern","Backgrounds",18,1250,"Epic","Slate cliffs, amethyst crystals and soft moonlight."),
+        Item("bg_temple","Sunken Temple","Backgrounds",25,2000,"Epic","Ancient stone columns and submerged arches."),
+        Item("bg_abyss","Luminous Abyss","Backgrounds",35,3200,"Legendary","Bioluminescent plants in deep violet water."),
+        Item("bg_gold","Golden Sanctuary","Backgrounds",45,4500,"Legendary","Warm amber rays and ornate underwater ruins.")
+    )
+    val all=fish+other+backgrounds
     fun get(id:String)=all.firstOrNull{it.id==id}
     fun threshold(level:Int)=100+5*(level-1)
     fun capacity(level:Int)= (10+((level-1)/5)*2).coerceAtMost(30)

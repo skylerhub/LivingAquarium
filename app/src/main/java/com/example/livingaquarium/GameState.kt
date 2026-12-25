@@ -26,6 +26,8 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     val seenRarities=mutableSetOf<String>()
     val claimed=mutableSetOf<String>()
     val drops=mutableListOf<GoldDrop>()
+    val ownedBackgrounds=mutableSetOf(Catalog.DEFAULT_BACKGROUND)
+    var backgroundId=Catalog.DEFAULT_BACKGROUND;private set
     var eaten=0;private set
     var purchases=0;private set
     var placed=0;private set
@@ -67,12 +69,14 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         r.split(',').mapNotNull{it.toIntOrNull()}.filter{it in Catalog.fish.indices}.take(30).forEach{createPet(it,Rarity.COMMON,true,now)}
         if(prefs.getBoolean("filter",false))gear.add("filter")
         val old=prefs.getInt("decor",0);if(old in 1..2)placements.add(Placement(if(old==1)"wood" else "cave",prefs.getFloat("decorX",.5f),prefs.getFloat("decorY",.83f)))
+        ownedBackgrounds.clear();ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND);backgroundId=Catalog.DEFAULT_BACKGROUND
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",13).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",14).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
+            .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
         val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
         val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
@@ -87,6 +91,8 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         quality=safeFloat(o.optDouble("quality",100.0),100f)
         premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
         strings(o,"gear",gear);strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
+        strings(o,"backgrounds",ownedBackgrounds);ownedBackgrounds.retainAll(Catalog.backgrounds.map{it.id}.toSet());ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND)
+        backgroundId=o.optString("backgroundId",Catalog.DEFAULT_BACKGROUND).takeIf{it in ownedBackgrounds} ?: Catalog.DEFAULT_BACKGROUND
         pets.clear();inventory.clear();placements.clear();drops.clear();nextId=1
         val inv=o.optJSONObject("inventory") ?: JSONObject()
         val a=o.optJSONArray("pets")
@@ -176,14 +182,20 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     fun buy(item:Item):String{
         advance();if(level<item.level)return "Unlocks at level ${item.level}";if(coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
         if(item.group=="Fish"&&pets.size>=500)return "Collection full"
+        if(item.group=="Backgrounds"&&item.id in ownedBackgrounds)return "Background already owned"
         coins-=item.price
         when(item.group){
             "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
             "Food"->if(item.id=="food")feeds+=20 else premium+=20
             "Gear"->{gear.add(item.id);if(item.id=="lamp")lampOn=true}
+            "Backgrounds"->{ownedBackgrounds.add(item.id);backgroundId=item.id}
             else->change(item.id,1)
         }
-        save();return "${item.name} added"
+        save();return if(item.group=="Backgrounds")"${item.name} purchased and equipped" else "${item.name} added"
+    }
+    fun equipBackground(id:String):String{
+        if(id !in ownedBackgrounds||Catalog.get(id)?.group!="Backgrounds")return "Purchase this background first"
+        backgroundId=id;save();return "${Catalog.get(id)?.name} equipped"
     }
     fun deployFish(id:Long):String{
         advance();val p=pet(id) ?: return "Fish not found";if(p.active)return "Already in tank";if(activePets().size>=Catalog.capacity(level))return "Tank capacity reached"
@@ -233,7 +245,9 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         Award("legend","Legendary Discovery","Discover a legendary fish",1,if("LEGENDARY" in seenRarities)1 else 0,1500),
         Award("tiers","Master Collector","Discover all five rarity tiers",5,seenRarities.size,1000),
         Award("goldtank","Golden Aquarium","Own 5 legendary fish",5,pets.count{it.rarity==Rarity.LEGENDARY},3000),
-        Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,500)
+        Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,500),
+        Award("scenic","Aquascape Explorer","Own 4 different aquarium backgrounds",4,ownedBackgrounds.size,500),
+        Award("scenicmaster","Master of Habitats","Own every aquarium background",Catalog.backgrounds.size,ownedBackgrounds.size,2500)
     )
     fun claim(a:Award):String{val n=awards().firstOrNull{it.id==a.id} ?: return "Not found";if(n.id in claimed||n.progress<n.target)return "Not available";claimed.add(n.id);coins+=n.reward;save();return "+${n.reward} gold!"}
 }
