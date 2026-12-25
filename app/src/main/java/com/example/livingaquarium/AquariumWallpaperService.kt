@@ -47,6 +47,7 @@ class AquariumWallpaperService : WallpaperService() {
         }
 
         private fun drawFrame() {
+            frameHandler.removeCallbacks(drawRunnable)
             if (!visible) return
             var canvas: android.graphics.Canvas? = null
             try {
