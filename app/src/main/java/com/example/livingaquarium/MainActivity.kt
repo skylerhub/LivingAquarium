@@ -1,68 +1,21 @@
 package com.example.livingaquarium
-
-import android.app.Activity
-import android.app.WallpaperManager
-import android.content.ComponentName
-import android.content.Intent
+import android.app.*
+import android.content.*
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-
-class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var tank: AquariumView
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(18, 18, 18, 18)
-            setBackgroundColor(0xFF061C35.toInt())
-        }
-        val title = TextView(this).apply {
-            text = "LIVING AQUARIUM"
-            textSize = 22f; gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        status = TextView(this).apply {
-            textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(0xFFBDEEFF.toInt()); setPadding(4, 10, 4, 10)
-        }
-        tank = AquariumView(this, false)
-        val feed = Button(this).apply { text = "FEED FISH  •  +XP"; setOnClickListener { tank.feed(); updateStatus() } }
-        val wallpaper = Button(this).apply {
-            text = "SET LIVE WALLPAPER"
-            setOnClickListener {
-                val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-                    putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                        ComponentName(this@MainActivity, AquariumWallpaperService::class.java))
-                }
-                startActivity(intent)
-            }
-        }
-        val hint = TextView(this).apply {
-            text = "Tap the aquarium to attract fish. Feed them to earn experience and coins."
-            textSize = 13f; gravity = Gravity.CENTER
-            setTextColor(0xFFBDEEFF.toInt()); setPadding(4, 8, 4, 8)
-        }
-        root.addView(title)
-        root.addView(status)
-        root.addView(tank, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(hint)
-        root.addView(feed)
-        root.addView(wallpaper)
-        setContentView(root)
-        updateStatus()
-    }
-
-    private fun updateStatus() {
-        val prefs = getSharedPreferences("aquarium", MODE_PRIVATE)
-        val xp = prefs.getInt("xp", 0)
-        val coins = prefs.getInt("coins", 0)
-        val level = xp / 100 + 1
-        status.text = "LEVEL $level     XP ${xp % 100}/100     COINS $coins"
-    }
+import android.view.*
+import android.widget.*
+class MainActivity:Activity(){
+ private lateinit var tank:AquariumView;private lateinit var status:TextView
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+ val root=LinearLayout(this).apply{orientation=1;setBackgroundColor(0xff08283b.toInt());setPadding(10,8,10,8)}
+ root.setOnApplyWindowInsetsListener{v,i-> if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left+10,b.top+8,b.right+10,b.bottom+8)}else{v.setPadding(10,i.systemWindowInsetTop+8,10,i.systemWindowInsetBottom+8)};i}
+ fun label(t:String,size:Float)=TextView(this).apply{text=t;textSize=size;gravity=Gravity.CENTER;setTextColor(0xffe2f5ff.toInt())}
+ root.addView(label("LIVING AQUARIUM  •  1.1",20f));status=label("",14f);root.addView(status);tank=AquariumView(this,false);root.addView(tank,LinearLayout.LayoutParams(-1,0,1f));root.addView(label("Tap water to drop food • Fish eat to earn rewards",12f));
+ val row=LinearLayout(this);fun button(parent:LinearLayout,t:String,action:()->Unit){parent.addView(Button(this).apply{text=t;setOnClickListener{action()}},LinearLayout.LayoutParams(0,-2,1f))}
+ button(row,"Shop"){shop()};button(row,"Care"){AlertDialog.Builder(this).setTitle("Tank care").setMessage(tank.careText()).setPositiveButton("Clean tank"){_,_->tank.clean()}.setNegativeButton("Close",null).show()};button(row,"Feed"){tank.feed()};root.addView(row)
+ val row2=LinearLayout(this);button(row2,"Live wallpaper"){try{startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,AquariumWallpaperService::class.java)))}catch(e:Exception){toast("Wallpaper picker unavailable")}};root.addView(row2);setContentView(root);root.requestApplyInsets();tank.changed={update()};update()}
+ private fun update(){status.text="Lv ${tank.xp/100+1}  •  XP ${tank.xp%100}/100  •  Coins ${tank.coins}\nFood ${tank.feeds}  •  Water ${tank.quality.toInt()}%"}
+ private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_SHORT).show()}
+ private fun shop(){val names=tank.species.map{"${it.name} — ${it.price} coins"}+listOf("Food ×20 — 30 coins","Driftwood — 100 coins","Rock cave — 150 coins","Water filter — 300 coins");AlertDialog.Builder(this).setTitle("Shop • ${tank.coins} coins").setItems(names.toTypedArray()){_,i->val n=tank.species.size;toast(when(i){n->tank.buyFood();n+1->tank.buyDecor(1);n+2->tank.buyDecor(2);n+3->tank.buyFilter();else->tank.buyFish(i)})}.setNegativeButton("Close",null).show()}
+ override fun onPause(){super.onPause();tank.save()}
 }
