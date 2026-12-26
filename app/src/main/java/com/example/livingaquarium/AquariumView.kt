@@ -26,8 +26,31 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     private var background:Bitmap?=null;private var night=false;private var renderedTheme=""
     private var rosterKey=""
     private var placementId:String?=null
+    private data class Target(val index:Int=-1,val gearId:String?=null)
+    private var selected:Target?=null
+    private var draft:Placement?=null
+    private var dragOffsetX=0f;private var dragOffsetY=0f
+    private var dragging=false
+    private var moved=false
+    private var downX=0f;private var downY=0f
+    var decorateMode=false
+        private set
+    val selectedName:String? get()=Catalog.get(placementId ?: selectedItem()?.id ?: "")?.name
+    val canStoreSelection:Boolean get()=decorateMode&&placementId==null&&selected?.let{it.gearId==null&&it.index in state.placements.indices}==true
+    val placingNew:Boolean get()=placementId!=null
+    var modeChanged:()->Unit={}
     var inspectMode=false
-        set(v){field=v;if(v)placementId=null;invalidate()}
+        set(v){field=v;if(v)endDecorating(false);invalidate()}
+    private fun item(ref:Target)=if(ref.gearId!=null)state.gearPositions[ref.gearId] else state.placements.getOrNull(ref.index)
+    private fun selectedItem()=selected?.let{item(it)}
+    private fun objectSize(id:String,w:Float)=w*(if(Catalog.get(id)?.group=="Gear") .145f else .235f)
+    private fun displayY(y:Float)=if(wallpaper)y-.12f*((y-.25f)/.65f).coerceIn(0f,1f) else y
+    private fun clamped(id:String,x:Float,y:Float):Placement{
+        val edge=if(Catalog.get(id)?.group=="Gear") .075f else .13f
+        val half=objectSize(id,width.toFloat())*.63f/height.coerceAtLeast(1)
+        val margin=half.coerceIn(.09f,.35f)
+        return Placement(id,x.coerceIn(edge,1f-edge),y.coerceIn(margin,1f-margin).coerceAtMost(.93f))
+    }
     var inspect:(Long)->Unit={}
     var feedback:(String)->Unit={}
     var changed:()->Unit={}
@@ -52,12 +75,67 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     fun sync(){state.advance();syncFish();refreshPiles(true);if(!wallpaper)state.save();invalidate();changed()}
     fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();knownGold=emptySet();autoClock=0f;cancelPlacement();sync()}
-    fun beginPlacement(id:String){inspectMode=false;placementId=id;feedback("Tap the tank to place ${Catalog.get(id)?.name}");invalidate()}
-    fun cancelPlacement(){placementId=null;invalidate()}
+    fun startDecorating(){
+        inspectMode=false;decorateMode=true;selected=null;placementId=null;draft=null;dragging=false
+        modeChanged();invalidate()
+    }
+    fun beginPlacement(id:String){
+        if(state.count(id)<1||state.placements.size>=12){feedback(if(state.placements.size>=12)"Maximum 12 decorations" else "Not in inventory");return}
+        startDecorating();placementId=id
+        feedback("Tap or drag in the tank to place ${Catalog.get(id)?.name}");modeChanged();invalidate()
+    }
+    fun selectGear(id:String){startDecorating();if(id in state.gear)selected=Target(gearId=id);modeChanged();invalidate()}
+    fun selectDecor(id:String){startDecorating();val index=state.placements.indexOfLast{it.id==id};if(index>=0)selected=Target(index);modeChanged();invalidate()}
+    private fun endDecorating(notify:Boolean=true){decorateMode=false;placementId=null;selected=null;draft=null;dragging=false;if(notify)modeChanged();invalidate()}
+    fun cancelPlacement(){endDecorating()}
+    fun storeSelection(){
+        val index=selected?.index ?: -1
+        if(!canStoreSelection)return
+        feedback(state.storeDecorAt(index));selected=null;draft=null;dragging=false;sync();modeChanged()
+    }
+    private fun handleDecorationTouch(e:MotionEvent):Boolean{
+        val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{
+                moved=false;downX=x;downY=y
+                val id=placementId
+                if(id!=null){draft=clamped(id,x,y);dragOffsetX=0f;dragOffsetY=0f;dragging=true}
+                else{
+                    // Prefer the currently selected item when overlapping; otherwise take the frontmost object.
+                    val refs=state.gearPositions.keys.toList().asReversed().map{Target(gearId=it)}+state.placements.indices.reversed().map{Target(it)}
+                    fun hits(ref:Target):Boolean{val d=item(ref) ?: return false;val r=objectSize(d.id,w)*.65f;return abs((d.x-x)*w)<=r&&abs((d.y-y)*h)<=r}
+                    selected=selected?.takeIf{hits(it)} ?: refs.firstOrNull{hits(it)}
+                    val d=selectedItem()
+                    if(d!=null){dragOffsetX=d.x-x;dragOffsetY=d.y-y;draft=d;dragging=true}
+                    else{draft=null;dragging=false;feedback("Tap an owned decoration or gear to select it")}
+                }
+                parent?.requestDisallowInterceptTouchEvent(true);modeChanged();invalidate()
+            }
+            MotionEvent.ACTION_MOVE->if(dragging){
+                if(hypot((x-downX)*w,(y-downY)*h)>w*.009f)moved=true
+                if(moved||placementId!=null){draft?.let{draft=clamped(it.id,x+dragOffsetX,y+dragOffsetY)};invalidate()}
+            }
+            MotionEvent.ACTION_UP->{
+                val newId=placementId
+                if(hypot((x-downX)*w,(y-downY)*h)>w*.009f)moved=true
+                val d=draft?.let{if(moved||newId!=null)clamped(it.id,x+dragOffsetX,y+dragOffsetY)else it}
+                if(dragging&&d!=null&&(moved||newId!=null)){
+                    if(newId!=null){
+                        val before=state.placements.size
+                        feedback(state.place(newId,d.x,d.y));placementId=null
+                        if(state.placements.size>before)selected=Target(state.placements.lastIndex)
+                    }else selected?.let{ref->if(ref.gearId!=null)state.moveGear(ref.gearId,d.x,d.y) else state.moveDecor(ref.index,d.x,d.y)}
+                }
+                dragging=false;draft=null;parent?.requestDisallowInterceptTouchEvent(false);sync();modeChanged()
+            }
+            MotionEvent.ACTION_CANCEL->{dragging=false;draft=null;parent?.requestDisallowInterceptTouchEvent(false);invalidate();modeChanged()}
+        }
+        return true
+    }
     fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false){
         if(wallpaper)return
         // Inspect is an exclusive mode: no taps, buttons or auto-feeder may create food.
-        if(inspectMode||placementId!=null){if(!quiet)feedback("Finish inspecting or placing first");return}
+        if(inspectMode||decorateMode){if(!quiet)feedback("Finish inspecting or placing first");return}
         if(pellets.size>36){if(!quiet)feedback("Wait for the fish to finish eating");return}
         if(fish.isEmpty()){if(!quiet)feedback("Add a fish from inventory first");return}
         val premium=state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
@@ -72,9 +150,9 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(wallpaper)return false
+        if(decorateMode&&width>0&&height>0)return handleDecorationTouch(e)
         if(e.action==MotionEvent.ACTION_DOWN&&width>0&&height>0){
-            val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat();val id=placementId
-            if(id!=null){placementId=null;feedback(state.place(id,x,y));sync();return true}
+            val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
             if(inspectMode){
                 val f=fish.minByOrNull{hypot((it.x-x)*w,(it.y-y)*h)}
                 if(f!=null&&hypot((f.x-x)*w,(f.y-y)*h)<w*.14f){inspect(f.id)}else feedback("Tap directly on a fish")
@@ -104,15 +182,15 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         // Freeze already-dropped pellets and the auto-feeder during inspection.
         // Existing food is preserved and resumes after exiting inspection.
-        if(!wallpaper&&!inspectMode){
+        if(!wallpaper&&!inspectMode&&!decorateMode){
             val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
-            if(placementId==null&&"auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35})feed(.5f,.13f,true)}}
+            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35}){val d=state.gearPositions["auto"];feed(d?.x ?: .5f,((d?.y ?: .09f)+.05f).coerceAtMost(.78f),true)}}}
         }
         for(f in fish){
             val pet=state.pet(f.id) ?: continue
             val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12;val floor=if(wallpaper).75f else .84f
             f.timer-=dt
-            val target=if(!wallpaper&&!inspectMode&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
+            val target=if(!wallpaper&&!inspectMode&&!decorateMode&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
             if(target!=null){
                 f.goal=atan2((target.y-f.y)*h,(target.x-f.x)*w)
                 if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
@@ -160,15 +238,39 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         art.decor(c,"cave",w*.70f,h*(.91f-shift),w*.18f)
         art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4)
         }
-        for(d in state.placements)art.decor(c,d.id,d.x*w,(d.y-shift).coerceAtLeast(.26f)*h,w*.24f,clock)
-        val n=if("pump" in state.gear)32 else 19
-        for(i in 0 until n){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
+        // A localized glow follows the installed moonlight lamp, while its existing
+        // ambient night palette remains a tank-wide effect.
+        if(lamp){
+            val d=if(selected==Target(gearId="lamp")&&draft!=null)draft else state.gearPositions["lamp"]
+            if(d!=null){
+                val lx=d.x*w;val ly=displayY(d.y)*h+w*.055f
+                color(Color.WHITE);p.shader=RadialGradient(lx,ly,w*.46f,intArrayOf(0x55b6a8ff,0x18b3bbff,0x00ffffff),null,Shader.TileMode.CLAMP)
+                c.drawCircle(lx,ly,w*.46f,p);p.shader=null
+            }
+        }
+        for((i,d) in state.placements.withIndex()){
+            val draw=if(selected==Target(i)&&draft!=null)draft!! else d
+            art.decor(c,draw.id,draw.x*w,displayY(draw.y)*h,objectSize(draw.id,w),clock)
+        }
+        for((id,d) in state.gearPositions){
+            val draw=if(selected==Target(gearId=id)&&draft!=null)draft!! else d
+            art.decor(c,draw.id,draw.x*w,displayY(draw.y)*h,objectSize(draw.id,w),clock)
+        }
+        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),clock)}
+        for(i in 0 until 19){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
+        // The air stream follows its installed pump, including when moved.
+        val pump=if(selected==Target(gearId="pump")&&draft!=null)draft else state.gearPositions["pump"]
+        if(pump!=null){for(i in 0..12){
+            val t=(clock*(.15f+i%3*.01f)+i/13f)%1f
+            val y=(displayY(pump.y)-t*.9f)*h;val x=pump.x*w+sin(t*12+i)*w*.012f
+            if(y>0){val r=w*(.0045f+i%4*.0018f);color(0x88b1f4ff.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.002f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL;color(0xaaccffff.toInt());c.drawCircle(x-r*.35f,y-r*.4f,r*.2f,p)}
+        }}
         for(f in fish){
             val pet=state.pet(f.id) ?: continue;val s=Catalog.fish[f.kind];val fSign=if(f.face>=0)1f else -1f;val face=fSign*max(.16f,abs(f.face));val tilt=if(f.kind in listOf(7,8,12,13))0f else (sin(f.heading)*fSign*32f).coerceIn(-36f,36f)
             art.fish(c,f.kind,f.x*w,f.y*h,s.size*w*(.92f+pet.growth*.002f),f.phase,face,tilt,pet.rarity)
             if(inspectMode&&!wallpaper){color(pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,s.size*w*.65f,p);p.style=Paint.Style.FILL}
         }
-        if(!inspectMode)for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
+        if(!inspectMode&&!decorateMode)for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
         if(state.quality<70f){color(Color.argb(((70f-state.quality)*.8f).toInt(),109,133,78));c.drawRect(0f,0f,w,h,p)}
         val flying=falling.map{it.drop.key}.toHashSet()
         for((slot,all) in piles){
@@ -180,7 +282,16 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         for(f in falling){val pos=fallPosition(f);coin(c,pos.first*w,pos.second*h,w*.024f,f.drop.rarity)}
         for(s in sparks){color(Color.argb((s.life*230).toInt().coerceIn(0,255),246,215,126));p.textSize=w*.034f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText("+XP",s.x*w,s.y*h-(1-s.life)*w*.09f,p);p.textAlign=Paint.Align.LEFT}
-        if(!wallpaper&&(placementId!=null||inspectMode)){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText(if(inspectMode)"Inspect mode · feeding paused" else "Tap to place decoration",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
+        if(!wallpaper&&decorateMode){
+            val d=draft ?: selectedItem()
+            if(d!=null){
+                val cx=d.x*w;val cy=d.y*h;val r=objectSize(d.id,w)*.65f
+                color(0xffc1f8dc.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(2f,w*.004f);c.drawRoundRect(cx-r,cy-r,cx+r,cy+r,w*.024f,w*.024f,p);p.style=Paint.Style.FILL
+                color(0xe508263b.toInt());c.drawRoundRect(cx-r,cy-r-w*.052f,cx+r,cy-r,w*.012f,w*.012f,p)
+                color(0xffe8f7f3.toInt());p.textAlign=Paint.Align.CENTER;p.textSize=w*.026f;p.typeface=Typeface.DEFAULT_BOLD;c.drawText(if(Catalog.get(d.id)?.group=="Gear")"GEAR" else "DECOR",cx,cy-r-w*.014f,p);p.textAlign=Paint.Align.LEFT
+            }
+        }
+        if(!wallpaper&&inspectMode){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText("Inspect mode · feeding paused",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
         if(!wallpaper&&running){if(state.fps==60)postInvalidateOnAnimation()else postInvalidateDelayed(33)}
     }
 }

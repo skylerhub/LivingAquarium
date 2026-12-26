@@ -22,6 +22,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     val inventory=mutableMapOf<String,Int>()
     val placements=mutableListOf<Placement>()
     val gear=mutableSetOf<String>()
+    val gearPositions=mutableMapOf<String,Placement>()
     val seen=mutableSetOf<String>()
     val seenRarities=mutableSetOf<String>()
     val claimed=mutableSetOf<String>()
@@ -68,18 +69,21 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         val r=prefs.getString("roster","0,0,0") ?: "0,0,0";pets.clear();nextId=1
         r.split(',').mapNotNull{it.toIntOrNull()}.filter{it in Catalog.fish.indices}.take(30).forEach{createPet(it,Rarity.COMMON,true,now)}
         if(prefs.getBoolean("filter",false))gear.add("filter")
+        ensureGearPositions()
         val old=prefs.getInt("decor",0);if(old in 1..2)placements.add(Placement(if(old==1)"wood" else "cave",prefs.getFloat("decorX",.5f),prefs.getFloat("decorY",.83f)))
         ownedBackgrounds.clear();ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND);backgroundId=Catalog.DEFAULT_BACKGROUND
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",14).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",15).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
         val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
         val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
+        val equipment=JSONArray();gearPositions.values.forEach{equipment.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
+        o.put("gearPositions",equipment)
         o.put("pets",a).put("drops",b).put("placements",c).put("gear",JSONArray(gear.toList())).put("seen",JSONArray(seen.toList())).put("rarities",JSONArray(seenRarities.toList())).put("claimed",JSONArray(claimed.toList()))
         o.put("eaten",eaten).put("purchases",purchases).put("placed",placed).put("cleaned",cleaned).put("collected",collected).put("lastDaily",lastDaily)
         return o
@@ -90,7 +94,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         coins=o.optInt("coins",150).coerceIn(0,100000000);feeds=o.optInt("feeds",30).coerceIn(0,1000000);premium=o.optInt("premium").coerceIn(0,1000000)
         quality=safeFloat(o.optDouble("quality",100.0),100f)
         premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
-        strings(o,"gear",gear);strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
+        strings(o,"gear",gear);gear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet());gearPositions.clear();strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
         strings(o,"backgrounds",ownedBackgrounds);ownedBackgrounds.retainAll(Catalog.backgrounds.map{it.id}.toSet());ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND)
         backgroundId=o.optString("backgroundId",Catalog.DEFAULT_BACKGROUND).takeIf{it in ownedBackgrounds} ?: Catalog.DEFAULT_BACKGROUND
         pets.clear();inventory.clear();placements.clear();drops.clear();nextId=1
@@ -124,7 +128,11 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
             simulatedAt=now
         }
         for(k in inv.keys())if(Catalog.get(k)?.group!="Fish"&&Catalog.get(k)!=null)inventory[k]=inv.optInt(k).coerceIn(0,999)
-        val p=o.optJSONArray("placements") ?: JSONArray();for(i in 0 until min(p.length(),12)){val j=p.optJSONObject(i) ?: continue;val id=j.optString("id");if(Catalog.get(id)?.group=="Decor")placements.add(Placement(id,(safeFloat(j.optDouble("x",.5)*100,50f)/100f).coerceIn(.1f,.9f),(safeFloat(j.optDouble("y",.8)*100,80f)/100f).coerceIn(.35f,.9f)))}
+        val p=o.optJSONArray("placements") ?: JSONArray();for(i in 0 until min(p.length(),12)){val j=p.optJSONObject(i) ?: continue;val id=j.optString("id");if(Catalog.get(id)?.group=="Decor")placements.add(readPlacement(j,id,false))}
+        val equipment=o.optJSONArray("gearPositions") ?: JSONArray()
+        for(i in 0 until min(equipment.length(),10)){val j=equipment.optJSONObject(i) ?: continue;val id=j.optString("id");if(id in gear)gearPositions[id]=readPlacement(j,id,true)}
+        ensureGearPositions()
+
         eaten=o.optInt("eaten").coerceAtLeast(0);purchases=o.optInt("purchases").coerceAtLeast(0);placed=o.optInt("placed").coerceAtLeast(0);cleaned=o.optInt("cleaned").coerceAtLeast(0);collected=o.optInt("collected").coerceAtLeast(0);lastDaily=o.optString("lastDaily")
     }
     fun save(){if(readOnly)return;val j=toJson().toString();if(j!=currentJson){currentJson=j;prefs.edit().putString("state13",j).apply()}}
@@ -187,7 +195,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         when(item.group){
             "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
             "Food"->if(item.id=="food")feeds+=20 else premium+=20
-            "Gear"->{gear.add(item.id);if(item.id=="lamp")lampOn=true}
+            "Gear"->{gear.add(item.id);gearPositions[item.id]=defaultGear(item.id);if(item.id=="lamp")lampOn=true}
             "Backgrounds"->{ownedBackgrounds.add(item.id);backgroundId=item.id}
             else->change(item.id,1)
         }
@@ -205,11 +213,38 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         advance();val p=pet(id) ?: return "Fish not found";if(!p.active)return "Already stored"
         p.active=false;p.nextGold=max(p.nextGold,System.currentTimeMillis()+p.period);save();return "Fish #$id returned to inventory"
     }
+    private fun position(id:String,x:Float,y:Float,isGear:Boolean):Placement{
+        val bound=if(isGear).075f else .13f
+        val nx=if(x.isFinite())x.coerceIn(bound,1f-bound) else .5f
+        val ny=if(y.isFinite())y.coerceIn(.09f,.93f) else .8f
+        return Placement(id,nx,ny)
+    }
+    private fun readPlacement(j:JSONObject,id:String,isGear:Boolean)=position(id,j.optDouble("x",.5).toFloat(),j.optDouble("y",.8).toFloat(),isGear)
+    private fun defaultGear(id:String)=when(id){
+        "filter"->Placement(id,.89f,.27f)
+        "lamp"->Placement(id,.50f,.09f)
+        "pump"->Placement(id,.86f,.82f)
+        "auto"->Placement(id,.22f,.09f)
+        else->Placement(id,.13f,.85f)
+    }
+    private fun ensureGearPositions(){gearPositions.keys.retainAll(gear);for(id in gear)if(id !in gearPositions)gearPositions[id]=defaultGear(id)}
     fun place(id:String,x:Float,y:Float):String{
         advance();if(count(id)<1||Catalog.get(id)?.group!="Decor")return "Not in inventory";if(placements.size>=12)return "Maximum 12 decorations"
-        change(id,-1);placements.add(Placement(id,x.coerceIn(.1f,.9f),y.coerceIn(.35f,.9f)));placed++;save();return "Decoration placed"
+        change(id,-1);placements.add(position(id,x,y,false));placed++;save();return "Decoration placed"
     }
-    fun storeDecor(id:String):String{advance();val i=placements.indexOfLast{it.id==id};if(i<0)return "No decoration placed";placements.removeAt(i);change(id,1);save();return "Decoration returned"}
+    fun moveDecor(index:Int,x:Float,y:Float):Boolean{
+        val d=placements.getOrNull(index) ?: return false
+        placements[index]=position(d.id,x,y,false);save();return true
+    }
+    fun moveGear(id:String,x:Float,y:Float):Boolean{
+        if(id !in gear)return false
+        gearPositions[id]=position(id,x,y,true);save();return true
+    }
+    fun storeDecorAt(index:Int):String{
+        advance();val d=placements.getOrNull(index) ?: return "Decoration not found"
+        placements.removeAt(index);change(d.id,1);save();return "Decoration returned to inventory"
+    }
+    fun storeDecor(id:String):String=storeDecorAt(placements.indexOfLast{it.id==id})
     fun takeFeed():Boolean?{
         val usePremium=premiumSelected&&premium>0
         if(usePremium)premium-- else if(feeds>0)feeds-- else if(premium>0){premium--;save();return true}else return null

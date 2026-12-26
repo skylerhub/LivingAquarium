@@ -28,6 +28,10 @@ class MainActivity:Activity(){
     private lateinit var tankHint:TextView
     private lateinit var inspectButton:TextView
     private lateinit var feedButton:TextView
+    private lateinit var normalControls:LinearLayout
+    private lateinit var editControls:LinearLayout
+    private lateinit var storeButton:TextView
+    private lateinit var doneButton:TextView
     private lateinit var nav:LinearLayout
     private lateinit var tankPanel:LinearLayout
     private var menu:View?=null
@@ -73,16 +77,28 @@ class MainActivity:Activity(){
         tankPanel.addView(tank,LinearLayout.LayoutParams(-1,0,1f))
         val controls=vertical(10).apply{setBackgroundColor(navy)}
         tankHint=text("Tap gold to collect · Tap water to feed",12f,muted).apply{gravity=Gravity.CENTER};controls.addView(tankHint);controls.addView(gap(6))
-        val row=horizontal();feedButton=action("Feed",true){tank.feed()};addFlex(row,feedButton,2)
+        normalControls=horizontal()
+        feedButton=action("Feed",true){tank.feed()};addFlex(normalControls,feedButton,2)
         inspectButton=action("Inspect"){tank.inspectMode=!tank.inspectMode;updateMode()}
-        addFlex(row,inspectButton,2);addFlex(row,action("Wallpaper"){wallpaper()},2);addFlex(row,action("Settings"){settings()},2);controls.addView(row);tankPanel.addView(controls)
+        addFlex(normalControls,inspectButton,2)
+        addFlex(normalControls,action("Decorate"){tank.startDecorating()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},2)
+        addFlex(normalControls,action("Wallpaper"){wallpaper()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},2)
+        addFlex(normalControls,action("Settings"){settings()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},2)
+        controls.addView(normalControls)
+        editControls=horizontal()
+        addFlex(editControls,action("Items"){invCategory="Decor";show("Items")},2)
+        storeButton=action("Store"){tank.storeSelection()};addFlex(editControls,storeButton,2)
+        doneButton=action("Done",true){tank.cancelPlacement()};addFlex(editControls,doneButton,2)
+        editControls.visibility=View.GONE;controls.addView(editControls)
+        tankPanel.addView(controls)
         body.addView(tankPanel,FrameLayout.LayoutParams(-1,-1))
         nav=horizontal().apply{setPadding(dp(8),dp(6),dp(8),dp(10));setBackgroundColor(0xff092638.toInt())}
         root.addView(nav)
         tank.feedback={toast(it);headerUpdate()}
         tank.changed={headerUpdate()}
+        tank.modeChanged={updateMode()}
         tank.inspect={id->inspectPet(id)}
-        setContentView(root);root.requestApplyInsets();show("Tank")
+        setContentView(root);root.requestApplyInsets();show("Tank");updateMode()
     }
     private fun headerUpdate(){
         header.text="Level ${game.level} / 50"
@@ -92,18 +108,31 @@ class MainActivity:Activity(){
         else "${game.xp}/${progress.max} XP  ·  ${game.feeds+game.premium} food  ·  Water ${game.quality.toInt()}%"
     }
     private fun updateMode(){
-        inspectButton.text=if(tank.inspectMode)"Done" else "Inspect"
-        inspectButton.background=bg(if(tank.inspectMode)gold else 0xff215164.toInt(),12)
-        inspectButton.setTextColor(if(tank.inspectMode)navy else mint)
-        feedButton.isEnabled=!tank.inspectMode
-        feedButton.isClickable=!tank.inspectMode
-        feedButton.background=bg(if(tank.inspectMode)0xff203e49.toInt() else mint,12)
-        feedButton.setTextColor(if(tank.inspectMode)muted else navy)
-        tankHint.text=if(tank.inspectMode)"Tap a fish to inspect · Feeding paused" else "Tap gold to collect · Tap water to feed"
+        val editing=tank.decorateMode;val inspecting=tank.inspectMode
+        normalControls.visibility=if(editing)View.GONE else View.VISIBLE
+        editControls.visibility=if(editing)View.VISIBLE else View.GONE
+        inspectButton.text=if(inspecting)"Done" else "Inspect"
+        inspectButton.background=bg(if(inspecting)gold else 0xff215164.toInt(),12)
+        inspectButton.setTextColor(if(inspecting)navy else mint)
+        feedButton.isEnabled=!inspecting&&!editing
+        feedButton.isClickable=!inspecting&&!editing
+        feedButton.background=bg(if(inspecting||editing)0xff203e49.toInt() else mint,12)
+        feedButton.setTextColor(if(inspecting||editing)muted else navy)
+        storeButton.isEnabled=tank.canStoreSelection;storeButton.isClickable=tank.canStoreSelection
+        storeButton.background=bg(if(tank.canStoreSelection)0xff215164.toInt() else 0xff203e49.toInt(),12)
+        storeButton.setTextColor(if(tank.canStoreSelection)mint else muted)
+        doneButton.text=if(tank.placingNew)"Cancel" else "Done"
+        tankHint.text=when{
+            tank.placingNew->"Place ${tank.selectedName} · Tap or drag"
+            editing&&tank.selectedName!=null->"${tank.selectedName} · Drag to reposition"
+            editing->"Select and drag your decor or gear"
+            inspecting->"Tap a fish to inspect · Feeding paused"
+            else->"Tap gold to collect · Tap water to feed"
+        }
     }
     private fun toast(t:String){Toast.makeText(this,t,Toast.LENGTH_SHORT).show()}
     private fun show(next:String,preserve:Boolean=false){
-        if(page=="Tank"&&next!="Tank"){tank.inspectMode=false;updateMode();tank.save()}
+        if(page=="Tank"&&next!="Tank"){tank.inspectMode=false;tank.cancelPlacement();updateMode();tank.save()}
         game.advance();game.save()
         val oldScroll=if(preserve)menuScroll?.scrollY ?: 0 else 0
         page=next
@@ -173,10 +202,10 @@ class MainActivity:Activity(){
                     "Decor"->{
                         card.addView(text("Stored ${game.count(item.id)} · Tank ${game.active(item.id)}",12f,gold,true));card.addView(gap(6))
                         card.addView(action("Place",true,game.count(item.id)>0){show("Tank");tank.beginPlacement(item.id);updateMode()})
-                        card.addView(gap(5));card.addView(action("Store from tank",false,game.active(item.id)>0){toast(game.storeDecor(item.id));show("Items",true)})
+                        card.addView(gap(5));card.addView(action("Move in tank",false,game.active(item.id)>0){show("Tank");tank.selectDecor(item.id)})
                     }
                     "Food"->{val qty=if(item.id=="food")game.feeds else game.premium;card.addView(text("$qty servings",13f,gold,true));card.addView(gap(6));card.addView(action(if(game.premiumSelected==(item.id=="premium"))"Selected" else "Select",true,qty>0){game.premiumSelected=item.id=="premium";game.save();show("Items",true)})}
-                    else->{card.addView(text("Installed",13f,mint,true));card.addView(gap(6));when(item.id){
+                    else->{card.addView(text("Installed",13f,mint,true));card.addView(gap(6));card.addView(action("Move in tank",true){show("Tank");tank.selectGear(item.id)});card.addView(gap(5));when(item.id){
                         "lamp"->card.addView(action(if(game.lampOn)"Turn off" else "Turn on"){game.lampOn=!game.lampOn;game.save();show("Items",true)})
                         "auto"->card.addView(action(if(game.autoOn)"Disable" else "Enable"){game.autoOn=!game.autoOn;game.save();show("Items",true)})
                         "collector"->card.addView(action(if(game.collectorOn)"Disable" else "Enable"){game.advance();game.collectorOn=!game.collectorOn;game.save();show("Items",true)})
@@ -307,15 +336,15 @@ class MainActivity:Activity(){
     }
     private fun wallpaper(){tank.save();try{startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,AquariumWallpaperService::class.java)))}catch(_:Exception){toast("Wallpaper picker unavailable")}}
     private fun settings(){
-        val options=arrayOf("60 FPS — smooth","30 FPS — battery saver","Copy save backup","Restore save backup","Cancel decoration placement")
+        val options=arrayOf("60 FPS — smooth","30 FPS — battery saver","Copy save backup","Restore save backup","Exit Decorate mode")
         AlertDialog.Builder(this).setTitle("Aquarium settings").setItems(options){_,which->when(which){
             0,1->{game.fps=if(which==0)60 else 30;game.save();toast("${game.fps} FPS selected")}
             2->{tank.save();val clip=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;clip.setPrimaryClip(ClipData.newPlainText("Living Aquarium save",game.toJson().toString()));toast("Save copied. Paste into a private note.")}
             3->{val edit=EditText(this).apply{hint="Paste save backup";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE};AlertDialog.Builder(this).setTitle("Replace current save?").setMessage("Restoring replaces your current aquarium.").setView(edit).setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->if(game.import(edit.text.toString())){tank.resetFromSave();show("Tank");toast("Save restored")}else toast("Invalid save")}.show()}
-            4->{tank.cancelPlacement();toast("Placement canceled")}
+            4->{tank.cancelPlacement();toast("Decoration mode closed")}
         }}.setNegativeButton("Close",null).show()
     }
     override fun onPause(){super.onPause();if(::tank.isInitialized){tank.running=false;tank.save()}}
     override fun onResume(){super.onResume();if(::tank.isInitialized){tank.sync();tank.running=page=="Tank"}}
-    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(page!="Tank")show("Tank")else super.onBackPressed()}
+    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(page!="Tank")show("Tank")else if(tank.decorateMode)tank.cancelPlacement()else if(tank.inspectMode){tank.inspectMode=false;updateMode()}else super.onBackPressed()}
 }
