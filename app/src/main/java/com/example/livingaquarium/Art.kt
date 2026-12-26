@@ -56,7 +56,7 @@ class Art(private val context:Context?=null) {
     private fun fill(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
     private fun gradient(x1:Float,y1:Float,x2:Float,y2:Float,colors:IntArray){fill(colors[0]);p.shader=LinearGradient(x1,y1,x2,y2,colors,null,Shader.TileMode.CLAMP)}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
-    private val detailed=DetailedArt()
+    private val detailed=DetailedArt(context)
     fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper)
     fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false){
         val sprite=decorImage(id)

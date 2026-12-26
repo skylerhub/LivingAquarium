@@ -1,32 +1,42 @@
 package com.example.livingaquarium
 
 import android.graphics.*
+import android.content.Context
 import android.util.LruCache
 import kotlin.math.*
 import kotlin.random.Random
 
 /**
- * Original hand-built, layered aquarium sprites. Each species/rarity is painted once
- * into a bounded shared bitmap cache. A small deforming mesh animates the tail and
- * body continuously, without recreating the detailed scales and fins every frame.
+ * Premium alpha-cutout artwork, with the v1.9 procedural renderer as a fallback.
+ * Each original fish/rarity bitmap is decoded once into a bounded shared cache.
+ * Localized mesh regions deform independently at different rates: tail, dorsal
+ * and anal fins, pectoral/gill area, and the specialised invertebrate anatomy.
  */
-class DetailedArt {
+class DetailedArt(private val context:Context?=null) {
     companion object {
         private const val EDGE=90f
         private const val PIXELS=256
         private const val COLS=14
         private const val ROWS=8
         private const val WALL_FRAMES=12
-        private const val WALL_PIXELS=144
-        private val wallSprites=object:LruCache<String,Bitmap>(34*1024*1024){
+        private const val WALL_PIXELS=160
+        private val wallSprites=object:LruCache<String,Bitmap>(40*1024*1024){
             override fun sizeOf(key:String,value:Bitmap)=value.byteCount
         }
-        private val sprites=object:LruCache<String,Bitmap>(24*1024*1024){
+        private val sprites=object:LruCache<String,Bitmap>(32*1024*1024){
             override fun sizeOf(key:String,value:Bitmap)=value.byteCount
         }
     }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val vertices=FloatArray((COLS+1)*(ROWS+1)*2)
+    // Fixed anatomy weights avoid per-frame gaussian calculations.
+    private fun region(cx:Float,cy:Float,rx:Float,ry:Float)=FloatArray((COLS+1)*(ROWS+1)){i->
+        val xx=-EDGE+(i%(COLS+1))*2f*EDGE/COLS
+        val yy=-EDGE+(i/(COLS+1))*2f*EDGE/ROWS
+        exp(-((xx-cx)*(xx-cx)/rx+(yy-cy)*(yy-cy)/ry))
+    }
+    private val gillWeights=region(35f,0f,260f,230f)
+    private val pectoralWeights=region(14f,13f,420f,350f)
     private fun col(hex:Long)=hex.toInt()
     private fun blend(a:Int,b:Int,t:Float)=Color.rgb((Color.red(a)*(1f-t)+Color.red(b)*t).toInt(),(Color.green(a)*(1f-t)+Color.green(b)*t).toInt(),(Color.blue(a)*(1f-t)+Color.blue(b)*t).toInt())
     private fun alpha(a:Int,n:Int)=Color.argb(n,Color.red(a),Color.green(a),Color.blue(a))
@@ -60,7 +70,11 @@ class DetailedArt {
             val wave=sin(phase-xx*.042f)
             var vx=xx;var vy=yy
             when(k){
-                13->{val pulse=sin(phase);val tips=(yy/60f).coerceIn(0f,1f);vx=xx*(1f+.10f*pulse)+sin(phase-yy*.085f)*tips*5f;vy=yy*(1f-.06f*pulse*(1f-tips))+sin(phase-yy*.06f)*tips*3f}
+                13->{
+                    val pulse=sin(phase);val tips=((yy+5f)/75f).coerceIn(0f,1f)
+                    val bell=(1f-tips);vx=xx*(1f+.12f*pulse*bell)+sin(phase-yy*.085f+xx*.041f)*tips*tips*6f
+                    vy=yy*(1f-.09f*pulse*bell)+sin(phase-yy*.06f+xx*.033f)*tips*3.5f
+                }
                 12->{
                     // In-plane radial ripples, no two-leg or upright gait.
                     val r=hypot(xx,yy);val a=atan2(yy,xx);val tip=(r/60f).coerceIn(0f,1f)
@@ -68,16 +82,31 @@ class DetailedArt {
                     vx=xx+cos(a)*amount;vy=yy+sin(a)*amount
                 }
                 8->{
-                    val tailCurl=(yy/65f).coerceIn(0f,1f)
-                    val finFlex=((-xx-12f)/42f).coerceIn(0f,1f)*(1f-abs(yy+2f)/40f).coerceIn(0f,1f)
-                    vx=xx+sin(phase+yy*.05f)*3.2f*tailCurl+sin(phase*3f+yy*.18f)*3f*finFlex;vy=yy
+                    val tailCurl=(yy/69f).coerceIn(0f,1f)
+                    val finFlex=((-xx-7f)/50f).coerceIn(0f,1f)*(1f-abs(yy+1f)/40f).coerceIn(0f,1f)
+                    vx=xx+sin(phase+yy*.05f)*2.2f*tailCurl+sin(phase*3f+yy*.18f)*4f*finFlex
+                    vy=yy+sin(phase*2f+xx*.09f)*finFlex*1.3f
                 }
-                7->{val legs=((yy+2f)/30f).coerceIn(0f,1f);vx=xx+sin(phase*2f+xx*.16f)*legs*2.4f;vy=yy+wave*2.8f*tail+cos(phase*2f+xx*.16f)*legs*2f}
+                7->{
+                    val legs=((yy+2f)/33f).coerceIn(0f,1f);val antenna=((xx-37f)/45f).coerceIn(0f,1f)
+                    vx=xx+sin(phase*2f+xx*.16f)*legs*2.4f
+                    vy=yy+wave*3.1f*tail+cos(phase*2f+xx*.16f)*legs*2f+sin(phase*2f-xx*.05f)*antenna*2.5f
+                }
                 else->{
-                    vx=xx+cos(phase-xx*.045f)*tail*tail*3.8f
-                    vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)*(1f+rarity.ordinal*.10f)+sin(phase*(if(loop)1f else .65f))*2f
-                    val finFlex=(abs(yy)-15f).coerceAtLeast(0f)/75f
-                    vx+=sin(phase*(if(loop)2f else 1.75f)+yy*.08f)*finFlex*(2f+rarity.ordinal*.7f)
+                    val flowing=if(k==2||k==1)1.30f else if(k==3||k==10)1.15f else 1f
+                    val amplitude=if(k==4||k==9)6.6f else if(k==2||k==1)11.5f else 8.2f
+                    // Stable head, traveling tail/body flex and separate fin ripples.
+                    val bodyFlex=(1f-((xx+5f)/75f).coerceIn(0f,1f))
+                    val fringe=((abs(yy)-13f)/62f).coerceIn(0f,1f)
+                    val gill=gillWeights[n/2]
+                    val pectoral=pectoralWeights[n/2]
+                    vx=xx+cos(phase-xx*.045f)*tail*tail*3.1f
+                    vy=yy+wave*tail*tail*amplitude*(1f+rarity.ordinal*.07f)
+                    vy+=sin(phase-xx*.028f)*bodyFlex*1.15f
+                    vx+=sin(phase*(if(loop)2f else 1.72f)+yy*.08f+xx*.025f)*fringe*flowing*3.0f
+                    vy+=sin(phase*(if(loop)2f else 1.72f)-xx*.065f)*fringe*flowing*2.1f
+                    vx+=sin(phase*3f)*gill*.75f
+                    vy+=sin(phase*2f-xx*.045f)*pectoral*1.8f
                 }
             }
             vertices[n++]=vx;vertices[n++]=vy
@@ -95,7 +124,11 @@ class DetailedArt {
         mesh(c,b,k,frame*2f*PI.toFloat()/WALL_FRAMES,rarity,true);wallSprites.put(key,out);return out
     }
     fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false){
-        val b=cache("fish:$k:${rarity.ordinal}"){paintFish(it,k,rarity)}
+        val key="fish:$k:${rarity.ordinal}"
+        // Original transparent 320px sprite replaces the procedural painting.
+        // No runtime rarity tint: all five variants are individually illustrated.
+        val b=sprites.get(key) ?: (FishSprites.load(context,k,rarity)?.also{sprites.put(key,it)}
+            ?: cache(key){paintFish(it,k,rarity)})
         c.save();c.translate(x,y)
         if(k==12){
             // Scale after the in-plane rotation in object coordinates: all five
@@ -107,12 +140,12 @@ class DetailedArt {
             val frame=wallFrame(b,k,rarity,phase)
             use(Color.WHITE);c.drawBitmap(frame,null,RectF(-EDGE,-EDGE,EDGE,EDGE),p)
         }else mesh(c,b,k,phase,rarity)
-        if(effects&&rarity.ordinal>=1){
-            val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)5 else if(rarity==Rarity.EPIC)3 else 1
+        if(effects&&rarity.ordinal>=3){
+            val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)3 else 1
             for(i in 0 until n){
                 val xx=if(rarity==Rarity.UNCOMMON)sin(phase*.55f)*19f else -37f-i*7f+sin(phase*.33f+i)*5f;val yy=if(rarity==Rarity.UNCOMMON)-5f else sin(phase*.63f+i*2f)*(12f+i*1.8f)
-                val a=(110+80f*sin(phase*.7f+i)).toInt().coerceIn(0,255)
-                val r=if(rarity==Rarity.LEGENDARY)2f else 1.4f
+                val a=(70+58f*sin(phase*.7f+i)).toInt().coerceIn(0,160)
+                val r=if(rarity==Rarity.LEGENDARY)1.5f else 1.1f
                 circle(c,xx,yy,r,alpha(mark,a))
                 if(rarity==Rarity.LEGENDARY){line(c,alpha(mark,a),.65f){moveTo(xx-r*2,yy);lineTo(xx+r*2,yy);moveTo(xx,yy-r*2);lineTo(xx,yy+r*2)}}
             }

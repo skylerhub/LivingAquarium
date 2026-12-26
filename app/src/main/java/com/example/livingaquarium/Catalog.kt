@@ -6,7 +6,7 @@ object Catalog {
     val fish=listOf(
         Item("0","Neon Tetra","Fish",1,50,"Common","A tiny, shimmering schooling fish.",0xff3ce8f6.toInt(),.13f,.105f),
         Item("1","Fancy Guppy","Fish",2,100,"Common","A colorful fan-tailed swimmer.",0xffffb64f.toInt(),.105f,.14f),
-        Item("2","Royal Betta","Fish",4,250,"Uncommon","Graceful, flowing violet fins.",0xffb16ef9.toInt(),.065f,.18f),
+        Item("2","Royal Betta","Fish",4,250,"Uncommon","Graceful flowing fins with distinctive rarity patterns.",0xffb16ef9.toInt(),.065f,.18f),
         Item("3","Angelfish","Fish",6,450,"Rare","Tall fins and silver stripes.",0xffe4e7d7.toInt(),.075f,.17f),
         Item("4","Sunset Discus","Fish",10,750,"Rare","Round, warm orange body.",0xfff8874c.toInt(),.07f,.18f),
         Item("5","Clownfish","Fish",8,500,"Rare","Orange reef fish with white bands.",0xffff8b40.toInt(),.095f,.16f),
