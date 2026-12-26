@@ -1,5 +1,7 @@
 package com.example.livingaquarium
 
+import android.os.Build
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
@@ -12,10 +14,13 @@ class AquariumWallpaperService : WallpaperService() {
         private var view: AquariumView? = null
         private var visible = false
         private val frameHandler = Handler(Looper.getMainLooper())
+        private var hardwareCanvas=true
+        private var nextFrame=0L
         private val drawRunnable = Runnable { drawFrame() }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            hardwareCanvas=true;nextFrame=0L
             view = AquariumView(this@AquariumWallpaperService, true).apply {
                 measure(
                     android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
@@ -29,7 +34,7 @@ class AquariumWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
             frameHandler.removeCallbacks(drawRunnable)
-            if (visible) { view?.running = true; drawFrame() } else view?.running = false
+            if (visible) { nextFrame=0L;view?.running = true;view?.refreshWallpaper(); drawFrame() } else view?.running = false
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -51,14 +56,26 @@ class AquariumWallpaperService : WallpaperService() {
             if (!visible || view == null) return
             var canvas: android.graphics.Canvas? = null
             try {
-                if (surfaceHolder.surface.isValid) canvas = surfaceHolder.lockCanvas()
+                if (surfaceHolder.surface.isValid) {
+                    if (Build.VERSION.SDK_INT>=26 && hardwareCanvas) {
+                        try { canvas=surfaceHolder.lockHardwareCanvas() }
+                        catch (_:RuntimeException) { hardwareCanvas=false }
+                    }
+                    if (canvas==null) canvas=surfaceHolder.lockCanvas()
+                }
                 if (canvas != null) view?.draw(canvas)
-            } catch (_: IllegalArgumentException) {
+            } catch (_: RuntimeException) {
                 // Surface can disappear while Android is changing wallpapers.
             } finally {
-                if (canvas != null) try { surfaceHolder.unlockCanvasAndPost(canvas) } catch (_: IllegalArgumentException) {}
+                if (canvas != null) try { surfaceHolder.unlockCanvasAndPost(canvas) } catch (_: RuntimeException) {}
             }
-            if (visible) frameHandler.postDelayed(drawRunnable, if(view?.state?.wallpaperFps==20)50L else 33L)
+            if (visible) {
+                val period=1000L/(view?.state?.wallpaperFps ?: 30).coerceIn(20,60)
+                val now=SystemClock.uptimeMillis()
+                // Deadline pacing includes render time, and never queues multiple frames.
+                nextFrame=if(nextFrame==0L)now+period else (nextFrame+period).coerceAtLeast(now+1L)
+                frameHandler.postAtTime(drawRunnable,nextFrame)
+            }
         }
     }
 }

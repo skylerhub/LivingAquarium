@@ -16,6 +16,11 @@ class DetailedArt {
         private const val PIXELS=256
         private const val COLS=14
         private const val ROWS=8
+        private const val WALL_FRAMES=12
+        private const val WALL_PIXELS=144
+        private val wallSprites=object:LruCache<String,Bitmap>(34*1024*1024){
+            override fun sizeOf(key:String,value:Bitmap)=value.byteCount
+        }
         private val sprites=object:LruCache<String,Bitmap>(24*1024*1024){
             override fun sizeOf(key:String,value:Bitmap)=value.byteCount
         }
@@ -47,9 +52,7 @@ class DetailedArt {
         val c=Canvas(b);c.translate(PIXELS*.5f,PIXELS*.5f);c.scale(PIXELS/(EDGE*2f),PIXELS/(EDGE*2f))
         render(c);sprites.put(key,b);return b
     }
-    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true){
-        val b=cache("fish:$k:${rarity.ordinal}"){paintFish(it,k,rarity)}
-        c.save();c.translate(x,y);c.rotate(tilt);c.scale(size/100f*face,size/100f)
+    private fun mesh(c:Canvas,b:Bitmap,k:Int,phase:Float,rarity:Rarity,loop:Boolean=false){
         var n=0
         for(row in 0..ROWS)for(col in 0..COLS){
             val xx=-EDGE+col*2f*EDGE/COLS;val yy=-EDGE+row*2f*EDGE/ROWS
@@ -57,20 +60,42 @@ class DetailedArt {
             val wave=sin(phase-xx*.042f)
             var vx=xx;var vy=yy
             when(k){
-                13->{val pulse=sin(phase*.55f);vx=xx*(1f+.075f*pulse);vy=yy+sin(phase+yy*.06f)*4f*(yy/60f).coerceIn(0f,1f)-pulse*2}
+                13->{val pulse=sin(phase*(if(loop)1f else .55f));vx=xx*(1f+.075f*pulse);vy=yy+sin(phase+yy*.06f)*4f*(yy/60f).coerceIn(0f,1f)-pulse*2}
                 12->{vx=xx*(1f+.016f*sin(phase));vy=yy*(1f+.022f*cos(phase))}
-                8->{vx=xx+sin(phase*.8f+yy*.05f)*4f*(yy/60f).coerceIn(0f,1f);vy=yy}
+                8->{
+                    val tailCurl=(yy/65f).coerceIn(0f,1f)
+                    val finFlex=((-xx-12f)/42f).coerceIn(0f,1f)*(1f-abs(yy+2f)/40f).coerceIn(0f,1f)
+                    vx=xx+sin(phase+yy*.05f)*3.2f*tailCurl+sin(phase*3f+yy*.18f)*3f*finFlex;vy=yy
+                }
                 7->{vx=xx;vy=yy+wave*3.2f*tail}
                 else->{
                     vx=xx+cos(phase-xx*.045f)*tail*tail*3.8f
-                    vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)*(1f+rarity.ordinal*.10f)+sin(phase*.65f)*2f
+                    vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)*(1f+rarity.ordinal*.10f)+sin(phase*(if(loop)1f else .65f))*2f
                     val finFlex=(abs(yy)-15f).coerceAtLeast(0f)/75f
-                    vx+=sin(phase*1.75f+yy*.08f)*finFlex*(2f+rarity.ordinal*.7f)
+                    vx+=sin(phase*(if(loop)2f else 1.75f)+yy*.08f)*finFlex*(2f+rarity.ordinal*.7f)
                 }
             }
             vertices[n++]=vx;vertices[n++]=vy
         }
+
         use(Color.WHITE);c.drawBitmapMesh(b,COLS,ROWS,vertices,0,null,0,p)
+    }
+    private fun wallFrame(b:Bitmap,k:Int,rarity:Rarity,phase:Float):Bitmap{
+        val cycle=((phase%(2f*PI.toFloat()))+2f*PI.toFloat())%(2f*PI.toFloat())
+        val frame=(cycle/(2f*PI.toFloat())*WALL_FRAMES).toInt().coerceIn(0,WALL_FRAMES-1)
+        val key="$k:${rarity.ordinal}:$frame"
+        wallSprites.get(key)?.let{return it}
+        val out=Bitmap.createBitmap(WALL_PIXELS,WALL_PIXELS,Bitmap.Config.ARGB_8888)
+        val c=Canvas(out);c.translate(WALL_PIXELS*.5f,WALL_PIXELS*.5f);c.scale(WALL_PIXELS/(EDGE*2),WALL_PIXELS/(EDGE*2))
+        mesh(c,b,k,frame*2f*PI.toFloat()/WALL_FRAMES,rarity,true);wallSprites.put(key,out);return out
+    }
+    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false){
+        val b=cache("fish:$k:${rarity.ordinal}"){paintFish(it,k,rarity)}
+        c.save();c.translate(x,y);c.rotate(tilt);c.scale(size/100f*face,size/100f)
+        if(wallpaper){
+            val frame=wallFrame(b,k,rarity,phase)
+            use(Color.WHITE);c.drawBitmap(frame,null,RectF(-EDGE,-EDGE,EDGE,EDGE),p)
+        }else mesh(c,b,k,phase,rarity)
         if(effects&&rarity.ordinal>=1){
             val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)5 else if(rarity==Rarity.EPIC)3 else 1
             for(i in 0 until n){
@@ -83,11 +108,11 @@ class DetailedArt {
         }
         c.restore()
     }
-    fun objectArt(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float){
+    fun objectArt(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float,still:Boolean=false){
         val b=cache("item:$id"){paintObject(it,id)}
         c.save();c.translate(x,y);c.scale(size/100f,size/100f)
         use(Color.WHITE)
-        if(id=="plant"||id=="coral"){
+        if(!still&&(id=="plant"||id=="coral")){
             var n=0
             for(row in 0..ROWS)for(col in 0..COLS){
                 val xx=-EDGE+col*2f*EDGE/COLS;val yy=-EDGE+row*2f*EDGE/ROWS
@@ -277,19 +302,36 @@ class DetailedArt {
                 eye(c,42f,-19f,3.6f)
             }
             8->{
-                line(c,dark,13f){moveTo(-6f,8f);cubicTo(20f,27f,21f,55f,-5f,56f);cubicTo(-29f,58f,-25f,29f,-8f,38f)}
-                line(c,base,9.2f){moveTo(-7f,8f);cubicTo(20f,27f,21f,55f,-5f,56f);cubicTo(-29f,58f,-25f,29f,-8f,38f)}
-                line(c,bright,1.6f){moveTo(-3f,16f);cubicTo(18f,34f,11f,55f,-6f,53f);quadTo(-19f,52f,-17f,40f)}
-                val body=shape{moveTo(-9f,23f);cubicTo(-34f,9f,-27f,-23f,-15f,-42f);quadTo(-6f,-54f,9f,-42f);lineTo(15f,-34f);lineTo(39f,-25f);lineTo(36f,-15f);lineTo(11f,-19f);cubicTo(25f,-5f,21f,17f,-9f,23f);close()}
-                shade(c,body,-22f,-20f,24f,14f,dark,base,bright,base,dark)
-                c.save();c.clipPath(body)
-                for(i in 0..9){val yy=-37f+i*6f;line(c,alpha(dark,144),1.25f){moveTo(-27f,yy);quadTo(-2f,yy+7f,19f,yy)}}
+                // Hippocampus profile: prominent coronet, tubular snout, bent neck,
+                // ridged bony plates, rounded brood pouch and a true coiled tail.
+                val rim=blend(dark,base,.35f)
+                val light=blend(base,Color.WHITE,.48f)
+                val tail=shape{moveTo(-13f,15f);cubicTo(-4f,31f,13f,36f,14f,51f);cubicTo(16f,70f,-11f,77f,-24f,61f);cubicTo(-36f,43f,-17f,35f,-7f,44f);cubicTo(-1f,50f,-5f,59f,-12f,57f);lineTo(-13f,52f);cubicTo(-7f,54f,-6f,48f,-12f,47f);cubicTo(-22f,43f,-25f,55f,-17f,61f);cubicTo(-7f,70f,6f,62f,5f,52f);cubicTo(4f,38f,-16f,35f,-22f,23f);close()}
+                shade(c,tail,-24f,20f,14f,65f,dark,base,light,base,dark)
+                c.save();c.clipPath(tail)
+                for(i in 0..19){val yy=24f+i*2.6f;line(c,alpha(dark,165),1.1f){moveTo(-40f,yy);quadTo(-3f,yy+7f,20f,yy-4f)}}
                 c.restore()
-                for(i in 0..6){val yy=-38f+i*7.3f;draw(c,base){moveTo(-20f,yy+6f);lineTo(-25f,yy-2f);lineTo(-16f,yy);close()}}
-                val fin=shape{moveTo(-19f,-5f);quadTo(-43f,-14f,-40f,15f);quadTo(-25f,13f,-18f,7f);close()}
-                shade(c,fin,-17f,0f,-42f,0f,base,alpha(bright,172))
-                for(i in 0..6)line(c,alpha(bright,180),.75f){moveTo(-19f,3f);lineTo(-40f,-7f+i*3.4f)}
-                eye(c,8f,-33f,5f)
+                line(c,alpha(light,180),1.2f){moveTo(-15f,24f);cubicTo(-2f,37f,8f,39f,9f,52f);cubicTo(11f,68f,-14f,73f,-21f,60f)}
+                val dorsal=shape{moveTo(-18f,-9f);cubicTo(-28f,-23f,-40f,-23f,-45f,-8f);quadTo(-49f,1f,-46f,14f);quadTo(-29f,14f,-18f,7f);close()}
+                shade(c,dorsal,-18f,0f,-47f,0f,alpha(base,215),alpha(light,150),alpha(base,115))
+                for(i in 0..12)line(c,alpha(light,190),.7f){moveTo(-20f,0f+i*.48f);lineTo(-43f,-14f+i*2.2f)}
+                val body=shape{moveTo(-13f,31f);cubicTo(-25f,24f,-30f,4f,-25f,-13f);cubicTo(-22f,-23f,-14f,-30f,-8f,-37f);quadTo(-15f,-44f,-14f,-58f);lineTo(-19f,-63f);lineTo(-11f,-64f);lineTo(-8f,-73f);lineTo(-2f,-64f);lineTo(6f,-68f);lineTo(11f,-59f);quadTo(19f,-55f,21f,-47f);lineTo(43f,-41f);quadTo(47f,-38f,43f,-34f);lineTo(20f,-35f);quadTo(10f,-30f,4f,-36f);cubicTo(-1f,-24f,12f,-15f,14f,-2f);cubicTo(20f,11f,8f,26f,-5f,29f);close()}
+                shade(c,body,-26f,-35f,20f,15f,rim,base,light,base,rim)
+                c.save();c.clipPath(body)
+                for(i in 0..12){val yy=-38f+i*5.6f;line(c,alpha(dark,190),1.4f){moveTo(-30f,yy-2f);quadTo(-15f,yy+7f,13f,yy-1f)}
+                    line(c,alpha(light,170),.9f){moveTo(-29f,yy-3f);quadTo(-15f,yy+5f,14f,yy-2f)}
+                    circle(c,-15f+sin(i*.7f)*5f,yy+2f,1.6f,alpha(light,180))}
+                for(i in 0..24){val x=-21f+(i*17%32);val y=-50f+(i*13%69);circle(c,x,y,.7f+(i%3)*.25f,alpha(dark,130))}
+                c.restore()
+                for(i in 0..6){val yy=-27f+i*7.4f;draw(c,rim){moveTo(-23f,yy);lineTo(-29f,yy-3f);lineTo(-24f,yy+5f);close()};circle(c,-24f,yy,1.2f,light)}
+                // Cheek, gill opening, mouth seam and small transparent pectoral fin.
+                ovalShade(c,-12f,-52f,13f,-32f,alpha(light,180),alpha(base,150),alpha(dark,115))
+                line(c,alpha(dark,190),1.4f){moveTo(-4f,-44f);quadTo(-9f,-35f,-3f,-30f);moveTo(25f,-38f);lineTo(43f,-36f)}
+                line(c,alpha(light,200),1.1f){moveTo(19f,-45f);lineTo(42f,-40f)}
+                val pectoral=shape{moveTo(-5f,-29f);quadTo(-26f,-41f,-23f,-21f);quadTo(-14f,-18f,-5f,-29f);close()}
+                shade(c,pectoral,-5f,-29f,-25f,-25f,alpha(base,140),alpha(light,150))
+                for(i in 0..4)line(c,alpha(light,125),.65f){moveTo(-5f,-29f);lineTo(-23f,-35f+i*3.5f)}
+                eye(c,8f,-48f,4.3f)
             }
             12->{
                 val z=Path()
@@ -319,7 +361,7 @@ class DetailedArt {
             val mark=when(rarity){Rarity.UNCOMMON->col(0xffe0ff9c);Rarity.RARE->col(0xffd5efff);Rarity.EPIC->col(0xffffa5ef);else->col(0xffffe79c)}
             when(k){
                 7->for(i in 0..5){val xx=34-i*10f;val yy=-15f+i*i*.67f;line(c,mark,2.1f){moveTo(xx-5,yy-7);quadTo(xx-9,yy,xx-5,yy+6)}}
-                8->for(i in 0..5){val yy=-26f+i*6.3f;line(c,mark,1.8f){moveTo(-18f,yy);quadTo(-5f,yy+4f,9f,yy)}}
+                8->for(i in 0..5){val yy=-20f+i*6.5f;line(c,mark,1.25f){moveTo(-21f,yy);quadTo(-7f,yy+5f,8f,yy)}}
                 12->for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 2..6){val rr=j*6f;circle(c,cos(a).toFloat()*rr,sin(a).toFloat()*rr,2.6f,mark)}}
                 13->{line(c,mark,2.8f){moveTo(-47f,3f);quadTo(0f,23f,47f,3f)}
                     for(i in 0..5)circle(c,-25+i*10f,-19f+abs(i-2.5f)*3f,2.5f,mark)}
@@ -419,40 +461,59 @@ class DetailedArt {
                 for(i in 0..4)ovalShade(c,-15f+i*6f,41f,-5f+i*6f,46f,col(0xffffe7a1),col(0xffbc822a))
             }
             "filter"->{
-                line(c,col(0xff172d3a),10f){moveTo(23f,-41f);lineTo(38f,-41f);lineTo(38f,31f)}
-                line(c,col(0xff819eaa),5f){moveTo(23f,-41f);lineTo(38f,-41f);lineTo(38f,31f)}
-                round(c,-34f,-44f,29f,45f,9f,col(0xffb4cbd0),col(0xff536d7b),col(0xff253e4c))
-                round(c,-26f,-33f,21f,20f,5f,col(0xff203e4c),col(0xff456f75),col(0xff112c3b))
-                for(i in 0..7)round(c,-22f,-27f+i*6f,17f,-24f+i*6f,1f,col(0xff69949e),col(0xff203f4b))
-                circle(c,-18f,32f,3.5f,col(0xff8bf4b7));round(c,30f,25f,46f,42f,4f,col(0xff6b8e97),col(0xff273e49))
+                // Submersible filter, intake slits, return elbow and suction cups.
+                circle(c,32f,-25f,10f,col(0xff213741));circle(c,32f,29f,10f,col(0xff213741))
+                line(c,col(0xff152c39),15f){moveTo(8f,-29f);lineTo(8f,-53f);quadTo(8f,-60f,18f,-60f);lineTo(43f,-60f)}
+                line(c,col(0xff91adb6),6f){moveTo(8f,-30f);lineTo(8f,-52f);quadTo(8f,-60f,18f,-60f);lineTo(43f,-60f)}
+                round(c,37f,-67f,52f,-53f,3f,col(0xffc1d3d5),col(0xff38535f))
+                round(c,-24f,-40f,31f,49f,7f,col(0xffb2cbd1),col(0xff506d78),col(0xff1b303a))
+                round(c,-19f,-36f,25f,-20f,4f,col(0xff324d58),col(0xff172c35))
+                round(c,-18f,-17f,24f,43f,5f,col(0xff274551),col(0xff091f2b))
+                for(i in 0..8){round(c,-14f,-12f+i*5.9f,20f,-9f+i*5.9f,1f,col(0xff6f969a),col(0xff1b3741));line(c,col(0xff0b2430),.8f){moveTo(-11f,-11f+i*5.9f);lineTo(17f,-11f+i*5.9f)}}
+                circle(c,-12f,-28f,2.6f,col(0xff9ceac9));line(c,alpha(Color.WHITE,110),1.1f){moveTo(-22f,-30f);lineTo(-22f,41f)}
             }
             "lamp"->{
-                round(c,-48f,-21f,48f,19f,9f,col(0xffb8c5e5),col(0xff435071),col(0xff1b2e49))
-                round(c,-41f,1f,41f,15f,4f,col(0xff545587),col(0xff878fff),col(0xff322b65))
-                for(i in 0..7)circle(c,-33f+i*9.4f,8f,3.2f,col(0xfff0e3ff))
-                line(c,col(0xff91a4bd),2f){moveTo(-35f,-11f);lineTo(35f,-11f)}
+                // Slim aluminium LED light with end brackets and individual lenses.
+                line(c,col(0xff203742),6f){moveTo(-51f,-7f);lineTo(-59f,17f);lineTo(-48f,24f);moveTo(51f,-7f);lineTo(59f,17f);lineTo(48f,24f)}
+                round(c,-62f,-16f,62f,5f,4f,col(0xffd6e2e4),col(0xff8194ae),col(0xff263a55))
+                round(c,-57f,-4f,57f,10f,3f,col(0xff182a4b),col(0xff6764a2),col(0xff32375d))
+                for(i in 0..10){val x=-50f+i*10f;round(c,x,-1f,x+7f,7f,2f,col(0xffeaf0ff),col(0xff8aabff));circle(c,x+3.5f,3f,1.3f,col(0xfff8e4ff))}
+                line(c,col(0xffe2edee),1.6f){moveTo(-55f,-12f);lineTo(55f,-12f)}
+                line(c,col(0xff1b3341),3f){moveTo(61f,-7f);quadTo(73f,-7f,71f,-21f)}
             }
             "pump"->{
-                line(c,col(0xff7796a0),6f){moveTo(25f,-8f);quadTo(47f,-10f,49f,-38f)}
-                round(c,-42f,-31f,38f,37f,18f,col(0xffa7cbd0),col(0xff3e6477),col(0xff203745))
-                ovalShade(c,-26f,-21f,19f,25f,col(0xff224554),col(0xff658e94),col(0xff173945))
-                ovalShade(c,-15f,-10f,9f,14f,col(0xff97dfd7),col(0xff3e7b80),col(0xff204454))
-                circle(c,26f,-18f,3.3f,col(0xff9ff8ae))
-                round(c,-33f,34f,-17f,42f,2f,col(0xff334650),col(0xff122632));round(c,13f,34f,29f,42f,2f,col(0xff334650),col(0xff122632))
+                // Porous cylindrical air stone, silicone tube and connector.
+                line(c,col(0xff4d8c99),7f){moveTo(27f,23f);cubicTo(57f,23f,54f,-22f,45f,-36f);lineTo(45f,-64f)}
+                line(c,col(0xffa1d6d5),3.8f){moveTo(27f,23f);cubicTo(57f,23f,54f,-22f,45f,-36f);lineTo(45f,-64f)}
+                round(c,24f,15f,42f,29f,3f,col(0xffd2e6dc),col(0xff587477))
+                round(c,-48f,3f,30f,41f,16f,col(0xffb3c6b5),col(0xff6d8785),col(0xff34545f))
+                val rng=Random(87);repeat(155){val x=-43+rng.nextFloat()*67;val y=8+rng.nextFloat()*27;circle(c,x,y,.6f+rng.nextFloat()*.8f,if(it%2==0)col(0xffc0d1be) else col(0xff3b626a))}
+                ovalShade(c,-49f,6f,-33f,38f,col(0xffc6d6c3),col(0xff63817f),col(0xff2d4d58))
+                for(i in 0..15){val x=-43f+(i*19%63);val y=9f+(i*13%24);circle(c,x,y,1f,col(0xff344f58))}
             }
             "auto"->{
-                round(c,-39f,-43f,39f,2f,8f,col(0xffc6dbe0),col(0xff7195a4),col(0xff2e4a59))
-                round(c,-31f,-35f,31f,-5f,5f,col(0xff634b36),col(0xffb28d59),col(0xff493927))
-                val r=Random(6);repeat(34){circle(c,-26+r.nextFloat()*52,-31+r.nextFloat()*22,1.5f+r.nextFloat()*1.2f,col(0xffd7aa68))}
-                round(c,-34f,1f,34f,31f,6f,col(0xff7197a5),col(0xff2c4455));round(c,-13f,26f,13f,39f,3f,col(0xffa4b5ac),col(0xff263c48))
-                circle(c,20f,14f,3f,col(0xff9be5bf))
+                // Pellet hopper, clear reservoir, control housing and dispensing chute.
+                round(c,-34f,-56f,32f,-47f,4f,col(0xffc6d4ce),col(0xff344c56))
+                round(c,-31f,-47f,29f,-4f,7f,col(0xff869a9a),col(0xff304c59),col(0xff7b9a9b))
+                round(c,-25f,-42f,23f,-8f,4f,col(0xff8a673d),col(0xff4e3c2b))
+                val rng=Random(9);repeat(67){val x=-22+rng.nextFloat()*42;val y=-39+rng.nextFloat()*26;ovalShade(c,x,y,x+3f,y+2.6f,col(0xffe2bb81),col(0xff915f37))}
+                round(c,-34f,-5f,34f,22f,7f,col(0xffa2b7ba),col(0xff42606d),col(0xff203b49))
+                round(c,-24f,0f,3f,12f,3f,col(0xff183745),col(0xff446c72));line(c,col(0xff9ae0c9),1.2f){moveTo(-19f,6f);lineTo(-10f,6f);lineTo(-7f,3f)}
+                circle(c,20f,5f,4.7f,col(0xff203742));circle(c,20f,5f,2.4f,col(0xffc0eccf))
+                round(c,-16f,20f,15f,34f,4f,col(0xff91a3a4),col(0xff203b47))
+                ovalShade(c,-9f,29f,9f,35f,col(0xff314b57),col(0xff081d28))
+                line(c,col(0xff263d4b),5f){moveTo(25f,20f);lineTo(42f,20f);lineTo(42f,42f)}
             }
             "collector"->{
-                round(c,-45f,-29f,45f,34f,13f,col(0xffb6cbd0),col(0xff516b79),col(0xff1b3447))
-                ovalShade(c,-32f,-20f,32f,22f,col(0xff163449),col(0xff407b82),col(0xff102c3a))
-                ovalShade(c,-24f,-16f,24f,17f,col(0xfff5d886),col(0xffad7932),col(0xffebc46c))
-                ovalShade(c,-16f,-10f,16f,10f,col(0xffce9a45),col(0xffedc772),col(0xff97702d))
-                for(i in 0..2)circle(c,-13f+i*13f,27f,2.8f,col(0xff98eacb))
+                // Fictional collector with a visible gold chamber and funnel intake.
+                val funnel=shape{moveTo(-46f,-41f);lineTo(46f,-41f);lineTo(23f,-15f);lineTo(20f,-6f);lineTo(-20f,-6f);lineTo(-23f,-15f);close()}
+                shade(c,funnel,-45f,-42f,45f,-6f,col(0xff779aa1),col(0xffc2d7d7),col(0xff335563))
+                ovalShade(c,-46f,-49f,46f,-34f,col(0xff6c8990),col(0xff203642),col(0xff9eb7b9))
+                round(c,-27f,-12f,27f,42f,8f,col(0xff97b9b9),col(0xff315e71),col(0xff6d9a9f))
+                round(c,-21f,-6f,21f,34f,6f,col(0xff234858),col(0xff102d3b))
+                for(i in 0..7){val x=-17f+(i%4)*9f;val y=19f-(i/4)*6f;ovalShade(c,x,y,x+15f,y+7f,col(0xffffe4a1),col(0xffd2983b),col(0xff966020))}
+                line(c,col(0xffbbe3e2),1.8f){moveTo(-18f,-3f);lineTo(-18f,27f)}
+                round(c,-33f,35f,33f,48f,4f,col(0xffa9bec0),col(0xff263d49));circle(c,19f,42f,2.5f,col(0xff9beacd))
             }
             "food","premium"->{
                 round(c,-29f,-33f,29f,41f,8f,if(id=="premium")col(0xffd9ae70)else col(0xff77d1ce),col(0xff214b5b))

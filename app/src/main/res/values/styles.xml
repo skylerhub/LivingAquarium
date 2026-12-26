@@ -1,1 +1,20 @@
-<resources><style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:colorAccent">#00A6C8</item></style></resources>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#80DAD0</item>
+        <item name="android:windowBackground">#0D293B</item>
+        <item name="android:statusBarColor">#0D293B</item>
+        <item name="android:navigationBarColor">#0D293B</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/OceanDialog</item>
+    </style>
+    <style name="OceanDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#80DAD0</item>
+        <item name="android:windowBackground">@drawable/ocean_dialog</item>
+        <item name="android:colorBackground">#103A4B</item>
+        <item name="android:textColorPrimary">#DDF4EE</item>
+        <item name="android:textColorSecondary">#A9CDD0</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

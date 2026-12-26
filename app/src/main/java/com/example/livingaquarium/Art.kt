@@ -1,38 +1,65 @@
 package com.example.livingaquarium
 
 import android.graphics.*
+import android.content.Context
 import kotlin.math.*
 import kotlin.random.Random
 
 /** Original procedural illustrations. The same artwork is used in-game and in the catalog. */
-class Art {
+class Art(private val context:Context?=null) {
+    companion object {
+        private var classic:Bitmap?=null
+    }
+    private fun classicImage():Bitmap?{
+        classic?.let{return it}
+        val ctx=context ?: return null
+        return try{BitmapFactory.decodeResource(ctx.resources,R.drawable.classic_aquascape).also{classic=it}}catch(_:Exception){null}
+    }
+    fun hasClassicArtwork()=classicImage()!=null
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private fun fill(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
     private fun gradient(x1:Float,y1:Float,x2:Float,y2:Float,colors:IntArray){fill(colors[0]);p.shader=LinearGradient(x1,y1,x2,y2,colors,null,Shader.TileMode.CLAMP)}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt()
-    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects)
-    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f)=detailed.objectArt(c,id,x,y,size,t)
+    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper)
+    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false)=detailed.objectArt(c,id,x,y,size,t,still)
     fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON,phase:Float=.7f,hidden:Boolean=false){
         gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p)
         val k=id.toIntOrNull()
         if(k!=null&&k in Catalog.fish.indices){
             val layer=if(hidden){val mask=Paint(Paint.ANTI_ALIAS_FLAG);mask.colorFilter=PorterDuffColorFilter(0xff081e2f.toInt(),PorterDuff.Mode.SRC_IN);c.saveLayer(0f,0f,w,h,mask)}else -1
-            fish(c,k,w*.56f,h*.52f,min(w*.60f,h*.72f),phase,rarity=rarity,effects=!hidden)
+            fish(c,k,w*.56f,h*.52f,min(w*.60f,h*(if(k==8).64f else .72f)),phase,rarity=rarity,effects=!hidden)
             if(layer>=0)c.restoreToCount(layer)
         }else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))
     }
     fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String,lights:Boolean=true):Bitmap {
-        return if(id==Catalog.DEFAULT_BACKGROUND)background(w,h,night,wallpaper,lights) else SceneArt().render(w,h,id,night,wallpaper,lights)
+        return if(id==Catalog.DEFAULT_BACKGROUND){
+            val source=classicImage()
+            if(source==null)background(w,h,night,wallpaper,lights) else illustratedClassic(source,w,h,night,wallpaper,lights)
+        } else SceneArt().render(w,h,id,night,wallpaper,lights)
     }
     fun scenePreview(w:Int,h:Int,id:String):Bitmap{
         val b=sceneBitmap(w,h,false,false,id)
-        if(id==Catalog.DEFAULT_BACKGROUND){
+        if(id==Catalog.DEFAULT_BACKGROUND&&!hasClassicArtwork()){
             val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()
             decor(c,"plant",wf*.045f,hf*.84f,wf*.26f);decor(c,"wood",wf*.19f,hf*.89f,wf*.25f)
             decor(c,"plant",wf*.35f,hf*.89f,wf*.17f);decor(c,"cave",wf*.70f,hf*.91f,wf*.18f);decor(c,"plant",wf*.93f,hf*.83f,wf*.29f)
         }
         return b
+    }
+    private fun illustratedClassic(source:Bitmap,w:Int,h:Int,night:Boolean,wallpaper:Boolean,lights:Boolean):Bitmap{
+        val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);val c=Canvas(out);val wf=w.toFloat();val hf=h.toFloat()
+        // Keep the substrate above Android's launcher dock without distorting the whole image.
+        val split=(source.height*.82f).toInt()
+        val stop=hf*(if(wallpaper).71f else .84f)
+        fill(Color.WHITE)
+        c.drawBitmap(source,Rect(0,0,source.width,split),RectF(0f,0f,wf,stop),p)
+        c.drawBitmap(source,Rect(0,split,source.width,source.height),RectF(0f,stop,wf,hf),p)
+        if(night){
+            fill(0x77413e81);c.drawRect(0f,0f,wf,hf,p)
+            if(lights){gradient(0f,0f,0f,hf,intArrayOf(0x284a69d4,0x001c345e));c.drawRect(0f,0f,wf,hf,p)}
+        }else if(!lights){fill(0x330b3443);c.drawRect(0f,0f,wf,hf,p)}
+        return out
     }
     fun background(w:Int,h:Int,night:Boolean,wallpaper:Boolean=false,lights:Boolean=true):Bitmap {
         val b=Bitmap.createBitmap(w.coerceAtLeast(1),h.coerceAtLeast(1),Bitmap.Config.ARGB_8888);val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()

@@ -38,6 +38,21 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     var lightEffects=true
     var bubbles=true
     var wallpaperFps=30
+    // Per-profile display preferences. Hiding a device never changes its installed status or benefits.
+    val hiddenWallpaperGear=mutableSetOf<String>()
+    fun gearVisibleOnWallpaper(id:String)=id !in hiddenWallpaperGear
+    fun setWallpaperGearVisible(id:String,visible:Boolean){
+        if(Catalog.get(id)?.group!="Gear")return
+        if(visible)hiddenWallpaperGear.remove(id) else hiddenWallpaperGear.add(id)
+        save()
+    }
+    fun setAllWallpaperGearVisible(visible:Boolean){
+        hiddenWallpaperGear.clear()
+        if(!visible)hiddenWallpaperGear.addAll(Catalog.other.filter{it.group=="Gear"}.map{it.id})
+        save()
+    }
+    var musicVolume=40
+    var effectsVolume=70
     fun variantKey(kind:Int,rarity:Rarity)="$kind:${rarity.ordinal}"
     fun hasVariant(kind:Int,rarity:Rarity)=variantKey(kind,rarity) in discovered
     fun discoveredCount(kind:Int)=Rarity.values().count{hasVariant(kind,it)}
@@ -103,12 +118,13 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",16).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",17).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
             .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
             .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
+            .put("hiddenWallpaperGear",JSONArray(hiddenWallpaperGear.toList())).put("musicVolume",musicVolume).put("effectsVolume",effectsVolume)
         val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
         val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
@@ -125,7 +141,9 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         quality=safeFloat(o.optDouble("quality",100.0),100f)
         premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
         tutorialStep=o.optInt("tutorialStep",-1).coerceIn(-1,10);tutorialReward=o.optBoolean("tutorialReward")
-        rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=if(o.optInt("wallpaperFps",30)==20)20 else 30
+        rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=o.optInt("wallpaperFps",30).takeIf{it in listOf(20,30,60)} ?: 30
+        musicVolume=o.optInt("musicVolume",40).coerceIn(0,100);effectsVolume=o.optInt("effectsVolume",70).coerceIn(0,100)
+        strings(o,"hiddenWallpaperGear",hiddenWallpaperGear);hiddenWallpaperGear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet())
         strings(o,"discovered",discovered);discovered.retainAll(Catalog.fish.indices.flatMap{k->Rarity.values().map{variantKey(k,it)}}.toSet())
         strings(o,"gear",gear);gear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet());gearPositions.clear();strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
         strings(o,"backgrounds",ownedBackgrounds);ownedBackgrounds.retainAll(Catalog.backgrounds.map{it.id}.toSet());ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND)
@@ -310,7 +328,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
         pets.clear();inventory.clear();placements.clear();gear.clear();gearPositions.clear();seen.clear();seenRarities.clear();discovered.clear();claimed.clear();drops.clear();ownedBackgrounds.clear();nextId=1
         eaten=0;purchases=0;placed=0;cleaned=0;collected=0;lastDaily="";message=null
-        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true
+        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true;hiddenWallpaperGear.clear();musicVolume=40;effectsVolume=70
         val now=System.currentTimeMillis();simulatedAt=now
         for(k in Catalog.fish.indices)for(r in Rarity.values())createPet(k,r,k==0,now)
         for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)}

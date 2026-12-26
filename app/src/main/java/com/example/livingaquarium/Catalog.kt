@@ -36,7 +36,7 @@ object Catalog {
     )
     const val DEFAULT_BACKGROUND="bg_classic"
     val backgrounds=listOf(
-        Item(DEFAULT_BACKGROUND,"Classic Aquarium","Backgrounds",1,0,"Common","The original blue planted aquarium."),
+        Item(DEFAULT_BACKGROUND,"Classic Aquarium","Backgrounds",1,0,"Common","A tranquil planted aquarium with sunlight and sandy substrate."),
         Item("bg_amazon","Amazon River","Backgrounds",3,220,"Common","Emerald water, river roots and lush reeds."),
         Item("bg_reef","Coral Garden","Backgrounds",7,500,"Uncommon","Colorful branching coral and tropical blue water."),
         Item("bg_lagoon","Sapphire Lagoon","Backgrounds",12,850,"Rare","Sunlit turquoise water and pale rippling sand."),
