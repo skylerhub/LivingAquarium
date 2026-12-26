@@ -18,9 +18,9 @@ class DetailedArt(private val context:Context?=null) {
         private const val PIXELS=256
         private const val COLS=14
         private const val ROWS=8
-        private const val WALL_FRAMES=12
-        private const val WALL_PIXELS=160
-        private val wallSprites=object:LruCache<String,Bitmap>(40*1024*1024){
+        private const val WALL_FRAMES=16
+        private const val WALL_PIXELS=144
+        private val wallSprites=object:LruCache<String,Bitmap>(42*1024*1024){
             override fun sizeOf(key:String,value:Bitmap)=value.byteCount
         }
         private val sprites=object:LruCache<String,Bitmap>(32*1024*1024){
@@ -32,7 +32,7 @@ class DetailedArt(private val context:Context?=null) {
     private val depthFilters=Array<ColorFilter?>(9*6){i->
         val depth=i%9;val condition=i/9
         if(i==0)null else {
-            val t=depth/8f*.18f;val shade=condition/5f*.62f;val a=(1f-t)*(1f-shade)
+            val t=depth/8f*.23f;val shade=condition/5f*.62f;val a=(1f-t)*(1f-shade)
             val gray=(1f-t)*shade*.55f
             ColorMatrixColorFilter(floatArrayOf(
                 a+gray*.213f,gray*.715f,gray*.072f,0f,39f*t+72f*shade*.35f,
@@ -42,6 +42,15 @@ class DetailedArt(private val context:Context?=null) {
         }
     }
     private val vertices=FloatArray((COLS+1)*(ROWS+1)*2)
+    private val meshX=FloatArray((COLS+1)*(ROWS+1)){i->-EDGE+(i%(COLS+1))*2f*EDGE/COLS}
+    private val meshY=FloatArray(meshX.size){i->-EDGE+(i/(COLS+1))*2f*EDGE/ROWS}
+    private val tailWeights=FloatArray(meshX.size){i->((-meshX[i]+18f)/98f).coerceIn(0f,1f)}
+    private val bodyWeights=FloatArray(meshX.size){i->1f-((meshX[i]+5f)/75f).coerceIn(0f,1f)}
+    private val fringeWeights=FloatArray(meshX.size){i->((abs(meshY[i])-13f)/62f).coerceIn(0f,1f)}
+    private val waveCos=FloatArray(meshX.size){i->cos(meshX[i]*.042f)}
+    private val waveSin=FloatArray(meshX.size){i->sin(meshX[i]*.042f)}
+    private val dragonFinWeights=region(5f,14f,700f,430f)
+    private val gouramiFeelers=region(18f,40f,390f,1500f)
     // Fixed anatomy weights avoid per-frame gaussian calculations.
     private fun region(cx:Float,cy:Float,rx:Float,ry:Float)=FloatArray((COLS+1)*(ROWS+1)){i->
         val xx=-EDGE+(i%(COLS+1))*2f*EDGE/COLS
@@ -77,10 +86,12 @@ class DetailedArt(private val context:Context?=null) {
     }
     private fun mesh(c:Canvas,b:Bitmap,k:Int,phase:Float,rarity:Rarity,loop:Boolean=false,filter:ColorFilter?=null){
         var n=0
-        for(row in 0..ROWS)for(col in 0..COLS){
-            val xx=-EDGE+col*2f*EDGE/COLS;val yy=-EDGE+row*2f*EDGE/ROWS
-            val tail=((-xx+18f)/98f).coerceIn(0f,1f)
-            val wave=sin(phase-xx*.042f)
+        val sinPhase=sin(phase);val cosPhase=cos(phase)
+        val pulse3=sin(phase*3f)
+        for(i in meshX.indices){
+            val xx=meshX[i];val yy=meshY[i]
+            val tail=tailWeights[i]
+            val wave=sinPhase*waveCos[i]-cosPhase*waveSin[i]
             var vx=xx;var vy=yy
             when(k){
                 13->{
@@ -89,10 +100,19 @@ class DetailedArt(private val context:Context?=null) {
                     vy=yy*(1f-.09f*pulse*bell)+sin(phase-yy*.06f+xx*.033f)*tips*3.5f
                 }
                 12->{
-                    // In-plane radial ripples, no two-leg or upright gait.
-                    val r=hypot(xx,yy);val a=atan2(yy,xx);val tip=(r/60f).coerceIn(0f,1f)
-                    val amount=sin(phase-a*5f)*tip*tip*2.0f
-                    vx=xx+cos(a)*amount;vy=yy+sin(a)*amount
+                    // Mandarin dragonet: rapid soft pectoral flutter and short
+                    // tail sweeps while the face stays steady during hovering.
+                    val fin=dragonFinWeights[i]
+                    val fringe=fringeWeights[i]
+                    vx=xx+cos(phase-xx*.05f)*tail*tail*2.5f+sin(phase*3f+yy*.12f)*fin*3.6f
+                    vy=yy+wave*tail*tail*5.8f+sin(phase*3f-xx*.09f)*fin*2.8f+sin(phase*2f+xx*.10f)*fringe*1.5f
+                }
+                4->{
+                    // Pearl gourami: flowing anal fin and delicate trailing
+                    // feelers move at a different rate from the slow tail stroke.
+                    val feeler=gouramiFeelers[i];val fringe=fringeWeights[i]
+                    vx=xx+cos(phase-xx*.042f)*tail*tail*2.4f+sin(phase*2f+yy*.075f)*feeler*3.8f
+                    vy=yy+wave*tail*tail*6.1f+sin(phase*2f-xx*.085f)*fringe*2.4f+sin(phase*3f-xx*.06f)*pectoralWeights[i]*1.65f
                 }
                 8->{
                     val tailCurl=(yy/69f).coerceIn(0f,1f)
@@ -107,18 +127,18 @@ class DetailedArt(private val context:Context?=null) {
                 }
                 else->{
                     val flowing=if(k==2||k==1)1.30f else if(k==3||k==10)1.15f else 1f
-                    val amplitude=if(k==4||k==9)6.6f else if(k==2||k==1)11.5f else 8.2f
+                    val amplitude=if(k==9)6.6f else if(k==2||k==1)11.5f else 8.2f
                     // Stable head, traveling tail/body flex and separate fin ripples.
-                    val bodyFlex=(1f-((xx+5f)/75f).coerceIn(0f,1f))
-                    val fringe=((abs(yy)-13f)/62f).coerceIn(0f,1f)
-                    val gill=gillWeights[n/2]
-                    val pectoral=pectoralWeights[n/2]
+                    val bodyFlex=bodyWeights[i]
+                    val fringe=fringeWeights[i]
+                    val gill=gillWeights[i]
+                    val pectoral=pectoralWeights[i]
                     vx=xx+cos(phase-xx*.045f)*tail*tail*3.1f
                     vy=yy+wave*tail*tail*amplitude*(1f+rarity.ordinal*.07f)
                     vy+=sin(phase-xx*.028f)*bodyFlex*1.15f
                     vx+=sin(phase*(if(loop)2f else 1.72f)+yy*.08f+xx*.025f)*fringe*flowing*3.0f
                     vy+=sin(phase*(if(loop)2f else 1.72f)-xx*.065f)*fringe*flowing*2.1f
-                    vx+=sin(phase*3f)*gill*.75f
+                    vx+=pulse3*gill*.75f
                     vy+=sin(phase*2f-xx*.045f)*pectoral*1.8f
                 }
             }
@@ -143,11 +163,7 @@ class DetailedArt(private val context:Context?=null) {
         val b=sprites.get(key) ?: (FishSprites.load(context,k,rarity)?.also{sprites.put(key,it)}
             ?: cache(key){paintFish(it,k,rarity)})
         c.save();c.translate(x,y)
-        if(k==12){
-            // Scale after the in-plane rotation in object coordinates: all five
-            // arms lie on the substrate with a foreshortened viewer perspective.
-            c.scale(size/100f,size/100f*.43f);c.rotate(tilt)
-        }else if(k==13){c.rotate(tilt);c.scale(size/100f,size/100f)}
+        if(k==13){c.rotate(tilt);c.scale(size/100f,size/100f)}
         else{c.rotate(tilt);c.scale(size/100f*face,size/100f)}
         val filter=depthFilters[(condition.coerceIn(0f,1f)*5f).roundToInt()*9+(depthHaze.coerceIn(0f,1f)*8f).roundToInt()]
         if(wallpaper){
@@ -156,7 +172,7 @@ class DetailedArt(private val context:Context?=null) {
         }else mesh(c,b,k,phase,rarity,filter=filter)
         // A few visible signs on the creature itself, not floating warning labels.
         if(illness==Illness.WHITE_SPOT){
-            val cx=when(k){8->0f;13,12->0f;else->22f}
+            val cx=when(k){8,13->0f;else->22f}
             for(i in 0..4){
                 val xx=cx+((i*13)%21-10)*(if(k==8).40f else 1f);val yy=((i*17)%19-9).toFloat()
                 circle(c,xx,yy,1.9f,0xe5f3eee1.toInt())
@@ -221,12 +237,12 @@ class DetailedArt(private val context:Context?=null) {
         val dark=blend(base,col(0xff102f43),.72f)
         val deep=blend(base,col(0xff142435),.48f)
         val bright=blend(base,Color.WHITE,.59f)
-        if(k in listOf(7,8,12,13)){paintCreature(c,k,base,dark,bright,rarity);return}
-        val h=when(k){0->12f;1->17f;2->18f;3->30f;4,9->33f;5->24f;6->28f;10->25f;11->18f;else->21f}
-        val nose=when(k){0->44f;1->32f;2->38f;3->37f;4,9->40f;5->46f;6->44f;10->43f;11->53f;else->43f}
-        val back=when(k){4,9->-26f;3->-28f;1->-27f;11->-45f;else->-35f}
-        val tail=when(k){1->-75f;2->-77f;3,4,9->-52f;11->-77f;else->-63f}
-        val tH=when(k){1->31f;2->43f;3->16f;4,9->17f;5->24f;6->23f;10->24f;11->27f;else->15f}
+        if(k in listOf(7,8,13)){paintCreature(c,k,base,dark,bright,rarity);return}
+        val h=when(k){0->12f;1->17f;2->18f;3->30f;4->19f;9->33f;12->14f;5->24f;6->28f;10->25f;11->18f;else->21f}
+        val nose=when(k){0->44f;1->32f;2->38f;3->37f;4,9->40f;12->48f;5->46f;6->44f;10->43f;11->53f;else->43f}
+        val back=when(k){4->-36f;9->-26f;12->-39f;3->-28f;1->-27f;11->-45f;else->-35f}
+        val tail=when(k){1->-75f;2->-77f;3,9->-52f;4,12->-65f;11->-77f;else->-63f}
+        val tH=when(k){1->31f;2->43f;3->16f;9->17f;4->19f;12->16f;5->24f;6->23f;10->24f;11->27f;else->15f}
         val fin=if(rarity!=Rarity.COMMON)blend(base,mark,.33f) else when(k){0->blend(base,col(0xffa4eeed),.5f);5->col(0xfff39b48);6->col(0xfff4d557);11->col(0xffa5d9f2);else->base}
         val finDark=blend(fin,col(0xff203d54),.55f)
         val finLight=blend(fin,Color.WHITE,.53f)
@@ -249,7 +265,7 @@ class DetailedArt(private val context:Context?=null) {
         if(k==1||k==2){for(i in 0..9){val yy=(i-4.5f)*tailHeight*.19f;oval(c,tail+6f,yy-2.1f,tail+10.8f,yy+2.1f,alpha(dark,125))}}
         c.restore()
         // Dorsal and ventral fins have species-specific profiles.
-        val top=(when(k){3->-67f;2->-42f;10->-63f;4,9->-44f;6->-40f;11->-29f;else->-h-10})-rarity.ordinal*1.6f
+        val top=(when(k){3->-67f;2->-42f;10->-63f;4->-31f;9->-44f;12->-34f;6->-40f;11->-29f;else->-h-10})-rarity.ordinal*1.6f
         val dorsal=shape{
             moveTo(back+2,-h*.32f)
             if(k==3){cubicTo(-25f,-h,-10f,top,-5f,top);quadTo(6f,top*.70f,15f,-h*.79f)}
@@ -261,13 +277,13 @@ class DetailedArt(private val context:Context?=null) {
         c.save();c.clipPath(dorsal)
         for(i in 0..16){val xx=back+i*(nose-back)/16f;line(c,alpha(finLight,128),.72f){moveTo(xx,-h*.55f);lineTo(xx-11f,top-2f)}}
         c.restore()
-        val bottom=(when(k){3->64f;2->45f;4,9->42f;10->38f;else->h+12f})+rarity.ordinal*1.5f
+        val bottom=(when(k){3->64f;2->45f;4->31f;9->42f;12->27f;10->38f;else->h+12f})+rarity.ordinal*1.5f
         val anal=shape{
             moveTo(back+2,h*.33f);cubicTo(back-2f,bottom*.8f,-7f,bottom,-2f,bottom);quadTo(12f,bottom*.63f,20f,h*.55f);close()
         }
         shade(c,anal,0f,h*.35f,0f,bottom,finDark,alpha(fin,240),alpha(finLight,195))
         c.save();c.clipPath(anal);for(i in 0..11){val xx=back+i*5f;line(c,alpha(finLight,140),.75f){moveTo(xx,h*.45f);lineTo(xx-5f,bottom)}};c.restore()
-        if(k==3||k==2){line(c,alpha(finLight,220),1.6f){moveTo(16f,h*.56f);quadTo(5f,h+17f,-2f,bottom+9f);moveTo(12f,h*.6f);quadTo(17f,h+13f,10f,bottom+5f)}}
+        if(k==3||k==2||k==4){line(c,alpha(finLight,220),1.6f){moveTo(16f,h*.56f);quadTo(5f,h+17f,-2f,bottom+9f);moveTo(12f,h*.6f);quadTo(17f,h+13f,10f,bottom+5f)}}
         if(k==10){ // Broad radial pectoral fans behind body.
             for(i in 0..10){val a=(-1.13f+i*.23f);val ex=-13+sin(a)*55f;val ey=10+cos(a)*47f
                 line(c,if(rarity==Rarity.COMMON)col(0xfff5d4b0) else mark,4.4f){moveTo(13f,4f);quadTo(ex*.45f,ey*.65f,ex,ey)}
@@ -308,7 +324,15 @@ class DetailedArt(private val context:Context?=null) {
                     if(rarity!=Rarity.COMMON)shade(c,stripe,0f,-h,0f,h,deep,mark,accent) else shade(c,stripe,0f,-h,0f,h,if(k==3)col(0xff183b4b)else col(0xffc3c3b9),if(k==3)col(0xff3c6171)else col(0xfffff7e4),if(k==3)col(0xff526578)else col(0xffb0c0be))
                 }
             }
-            4,9->{
+            4->{
+                line(c,alpha(dark,180),2.2f){moveTo(back,0f);quadTo(-3f,-3f,nose-4f,3f)}
+                for(row in 0..6)for(i in 0..12){val x=back+5+i*5.5f;val y=-h+row*6f;circle(c,x,y,1.55f,alpha(bright,215))}
+            }
+            12->{
+                for(i in 0..7){val yy=-h+i*4f;line(c,if(i%2==0)accent else mark,2.5f){moveTo(back-2f,yy);cubicTo(-20f,yy+8f,10f,yy-10f,nose,yy+1f)}}
+                for(i in 0..8){circle(c,back+8f+i*7f,sin(i*1.3f)*h*.45f,2f,mark)}
+            }
+            9->{
                 for(i in 0..9){val yy=-h+i*h*.23f;line(c,alpha(if(rarity!=Rarity.COMMON)mark else if(k==9)col(0xff49b8c6)else col(0xfffbc0a1),190),1.4f){moveTo(back-1,yy);cubicTo(-12f,yy+8f,9f,yy-8f,nose,yy+2f)}}
                 line(c,alpha(dark,105),6f){moveTo(28f,-h);quadTo(21f,0f,25f,h)}
             }
@@ -399,23 +423,6 @@ class DetailedArt(private val context:Context?=null) {
                 for(i in 0..4)line(c,alpha(light,125),.65f){moveTo(-5f,-29f);lineTo(-23f,-35f+i*3.5f)}
                 eye(c,8f,-48f,4.3f)
             }
-            12->{
-                val z=Path()
-                for(i in 0..4){
-                    val a=i*2.0*PI/5.0-PI/2.0
-                    fun xx(r:Float,o:Double)=cos(a+o).toFloat()*r
-                    fun yy(r:Float,o:Double)=sin(a+o).toFloat()*r
-                    if(i==0)z.moveTo(xx(20f,-PI/5),yy(20f,-PI/5))
-                    z.cubicTo(xx(33f,-.37),yy(33f,-.37),xx(60f,-.11),yy(60f,-.11),xx(59f,0.0),yy(59f,0.0))
-                    z.cubicTo(xx(60f,.11),yy(60f,.11),xx(33f,.37),yy(33f,.37),xx(20f,PI/5),yy(20f,PI/5))
-                }
-                z.close();shade(c,z,-45f,-47f,40f,40f,dark,base,bright,base,dark)
-                c.save();c.clipPath(z)
-                val rng=Random(21)
-                repeat(320){val xx=rng.nextFloat()*120-60;val yy=rng.nextFloat()*120-60;val r=.75f+rng.nextFloat()*1.35f;circle(c,xx+.4f,yy+.7f,r,alpha(dark,165));circle(c,xx,yy,r*.8f,alpha(bright,170))}
-                for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 1..7){val r=j*7f;circle(c,cos(a).toFloat()*r,sin(a).toFloat()*r,2.0f,alpha(bright,210))}}
-                c.restore()
-            }
             13->{
                 for(i in 0..13){val xx=(i-6.5f)*5.1f;val end=49f+(i%4)*6f
                     line(c,alpha(if(i%2==0)bright else base,170),1.4f){moveTo(xx,0f);cubicTo(xx+12f,15f,xx-14f,35f,xx+3f,end)}
@@ -434,7 +441,6 @@ class DetailedArt(private val context:Context?=null) {
             when(k){
                 7->for(i in 0..5){val xx=34-i*10f;val yy=-15f+i*i*.67f;line(c,mark,2.1f){moveTo(xx-5,yy-7);quadTo(xx-9,yy,xx-5,yy+6)}}
                 8->for(i in 0..5){val yy=-20f+i*6.5f;line(c,mark,1.25f){moveTo(-21f,yy);quadTo(-7f,yy+5f,8f,yy)}}
-                12->for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 2..6){val rr=j*6f;circle(c,cos(a).toFloat()*rr,sin(a).toFloat()*rr,2.6f,mark)}}
                 13->{line(c,mark,2.8f){moveTo(-47f,3f);quadTo(0f,23f,47f,3f)}
                     for(i in 0..5)circle(c,-25+i*10f,-19f+abs(i-2.5f)*3f,2.5f,mark)}
             }

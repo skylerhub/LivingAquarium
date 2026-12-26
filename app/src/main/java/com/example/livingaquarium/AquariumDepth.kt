@@ -9,7 +9,7 @@ object AquariumDepth {
     const val BAND=.14f
     const val MIN=.04f
     const val MAX=.96f
-    fun scale(z:Float)=.65f+.40f*z.coerceIn(0f,1f)
+    fun scale(z:Float)= .58f+.48f*z.coerceIn(0f,1f)
     fun haze(z:Float)=1f-z.coerceIn(0f,1f)
     // Movable items keep their authored size. Lower items sit closer to the viewer.
     fun objectZ(y:Float,gear:Boolean=false)=if(gear).43f else .35f+.37f*((y-.22f)/.71f).coerceIn(0f,1f)
@@ -24,13 +24,16 @@ object AquariumDepth {
     fun body(kind:Int,size:Float,z:Float):Body {
         val s=size*scale(z)
         return when(kind){
-            12->Body(s*.92f,s*.43f)
+            12->Body(s*.91f,s*.63f)
+            4->Body(s*.92f,s*.72f)
             8->Body(s*.52f,s*.92f,true)
             13->Body(s*.76f,s*.94f,true)
             0,7->Body(s*.92f,s*.52f)
             1->Body(s*.93f,s*.76f)
             2->Body(s*.94f,s*.94f,true)
-            else->Body(s*.93f,s*.93f,true)
+            9,3,10->Body(s*.93f,s*.93f,true)
+            11->Body(s*.94f,s*.65f,true)
+            else->Body(s*.91f,s*.76f,true)
         }
     }
     data class Solid(val index:Int,val z:Float,val box:DecorGeometry.Box,val strict:Boolean=false,val largeOnly:Boolean=false)

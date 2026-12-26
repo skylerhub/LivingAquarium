@@ -29,15 +29,15 @@ object DecorHabitat {
                 val points=listOf(p(-.64f,.27f),left,p(.03f,.08f),right,p(.65f,.24f))
                 Route(Behavior.TUNNEL,if(fromLeft)points else points.reversed())
             }else null
-            in SideDecor.ids->if(kind in 0..1)Route(Behavior.PERCH,listOf(p(dir*.62f,-.12f),p(dir*.25f,-.10f),p(dir*.62f,-.12f)),1,4f)else null
+            in SideDecor.ids->if(kind in 0..1||kind==4)Route(Behavior.PERCH,listOf(p(dir*.62f,-.12f),p(dir*.25f,-.10f),p(dir*.62f,-.12f)),1,4f)else null
             "plant","coral"->if(kind in 0..1)foliage() else null
-            "cave"->if(kind in listOf(0,1,5,7)&&size<=.21f){
+            "cave"->if(kind in listOf(0,1,5,7,12)&&size<=.18f){
                 val approach=p(-dir*.52f,.34f);val mouth=p(.025f,.16f)
                 Route(Behavior.SHELTER,listOf(approach,mouth,p(.02f,.04f),mouth,approach),2,5f)
             }else null
             // The tail curl settles near a visible branch; the body remains upright.
             "wood"->if(kind==8)Route(Behavior.PERCH,listOf(p(-.54f,-.28f),p(-.19f,-.24f),p(-.59f,-.32f)),1,8f)else null
-            "hammock"->if(kind==2||kind==1)Route(Behavior.PERCH,listOf(p(-dir*.56f,-.45f),p(0f,-.37f),p(dir*.56f,-.43f)),1,8f)else null
+            "hammock"->if(kind==2||kind==1||kind==4)Route(Behavior.PERCH,listOf(p(-dir*.56f,-.45f),p(0f,-.37f),p(dir*.56f,-.43f)),1,8f)else null
             else->null
         }
     }

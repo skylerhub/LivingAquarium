@@ -21,7 +21,7 @@ object TankTerrain {
     fun contact(theme:String,wallpaper:Boolean,z:Float,kind:Int,body:AquariumDepth.Body,aspect:Float):Float{
         val back=horizon(theme,wallpaper)
         val ground=back+.025f+(if(wallpaper).133f else .105f)*z.coerceIn(0f,1f)
-        return (ground-body.hy/aspect*(if(kind==12).32f else .82f)).coerceIn(back+.005f,.96f)
+        return (ground-body.hy/aspect*(if(kind==12).88f else .82f)).coerceIn(back+.005f,.96f)
     }
     // Painted side plants/rock banks are part of the scene. Reserve extra space
     // near them without turning the entire lower aquarium into a hard wall.

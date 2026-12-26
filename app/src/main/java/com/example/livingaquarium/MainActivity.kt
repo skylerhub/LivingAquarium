@@ -679,6 +679,13 @@ class MainActivity:Activity(){
         p.addView(text("Fish testing",17f,white,true));p.addView(gap(7))
         button("Choose exact fish & rarity",true){masterFishPicker(false)}
         button("Compare all 5 rarities of one species",true){masterFishPicker(true)}
+        button("Fill tank for swimming test",true){
+            val counts=intArrayOf(20,30)
+            AlertDialog.Builder(this).setTitle("Swimming test")
+                .setItems(counts.map{"Fill to $it fish"}.toTypedArray()){_,i->
+                    toast(game.masterFillForSwimming(counts[i]));tank.sync();show("Tank")
+                }.show()
+        }
         button("Store all active fish"){game.masterClearTank();tank.resetFromSave();show("Master");toast("Tank cleared; fish are in storage")}
         button("Open complete collection book"){show("Book")}
         p.addView(gap(6));p.addView(text("Items and equipment",17f,white,true));p.addView(gap(7))
@@ -745,7 +752,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Care & Habitat Polish",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Natural Swimming Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))

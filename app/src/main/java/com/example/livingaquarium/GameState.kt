@@ -166,7 +166,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",23).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",24).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn).put("pumpOn",pumpOn).put("lastSeenUnlockLevel",lastSeenUnlockLevel)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
@@ -314,7 +314,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun count(id:String)=if(Catalog.get(id)?.group=="Fish")storedPets(id.toIntOrNull()).size else inventory[id] ?: 0
     fun active(id:String)=if(Catalog.get(id)?.group=="Fish")pets.count{it.active&&!it.dead&&it.kind.toString()==id} else placements.count{it.id==id}
     private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceIn(0,999)}
-    fun capacity()=max(Catalog.capacity(level),activePets().size)
+    fun capacity()=max(if(master)30 else Catalog.capacity(level),activePets().size)
     fun buy(item:Item,aspect:Float=1.5f,wallAspect:Float=0f):String{
         advance();if(level<item.level)return "Unlocks at level ${item.level}";if(!master&&coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
         if(item.group=="Fish"&&livingPets().size>=500)return "Collection full"
@@ -335,7 +335,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         backgroundId=id;save();return "${Catalog.get(id)?.name} equipped"
     }
     fun deployFish(id:Long):String{
-        advance();val p=pet(id) ?: return "Fish not found";if(p.dead)return "A deceased fish cannot be deployed";if(p.active)return "Already in tank";if(activePets().size>=Catalog.capacity(level))return "Tank capacity reached"
+        advance();val p=pet(id) ?: return "Fish not found";if(p.dead)return "A deceased fish cannot be deployed";if(p.active)return "Already in tank";if(activePets().size>=capacity())return "Tank capacity reached"
         val now=System.currentTimeMillis();p.active=true;p.period=Treasury.period(p);p.nextGold=if(p.nextGold==0L)Treasury.firstDrop(now,p.id) else max(now+p.period,p.nextGold);save();return "Fish #$id added to tank"
     }
     fun storeFish(id:Long):String{
@@ -424,6 +424,23 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         if(activePets().size>=capacity())return "Tank full; store some fish first"
         if(livingPets().size>=500)return "Collection full"
         val p=createPet(kind,rarity,true);save();return "${rarity.label} ${Catalog.fish[kind].name} #${p.id} added"
+    }
+    /** Fill only the private test aquarium. Regular saves and capacity are unchanged. */
+    fun masterFillForSwimming(target:Int):String{
+        if(!master||readOnly)return "Master Mode only"
+        advance()
+        val goal=target.coerceIn(1,30);val now=System.currentTimeMillis()
+        val counts=IntArray(Catalog.fish.size)
+        for(p in activePets())counts[p.kind]++
+        while(counts.sum()<goal){
+            val order=listOf(4,12)+(Catalog.fish.indices.filter{it!=4&&it!=12})
+            val kind=order.minByOrNull{counts[it]} ?: break
+            val stored=storedPets(kind).firstOrNull{it.health>=60f&&it.illness==null}
+            val p=stored ?: if(livingPets().size<500)createPet(kind,Rarity.COMMON,false,now) else break
+            p.active=true;p.period=Treasury.period(p);p.nextGold=Treasury.firstDrop(now,p.id)
+            counts[kind]++
+        }
+        save();return "${activePets().size} fish in private test tank"
     }
     fun masterCompare(kind:Int):String{
         if(!master||readOnly||kind !in Catalog.fish.indices)return "Master Mode only"

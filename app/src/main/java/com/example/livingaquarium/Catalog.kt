@@ -8,7 +8,7 @@ object Catalog {
         Item("1","Fancy Guppy","Fish",2,100,"Common","A colorful fan-tailed swimmer.",0xffffb64f.toInt(),.105f,.14f),
         Item("2","Royal Betta","Fish",4,250,"Uncommon","Graceful flowing fins with distinctive rarity patterns.",0xffb16ef9.toInt(),.065f,.18f),
         Item("3","Angelfish","Fish",6,450,"Rare","Tall fins and silver stripes.",0xffe4e7d7.toInt(),.075f,.17f),
-        Item("4","Sunset Discus","Fish",10,750,"Rare","Round, warm orange body.",0xfff8874c.toInt(),.07f,.18f),
+        Item("4","Pearl Gourami","Fish",10,750,"Rare","Pearlescent spots and long delicate feelers. A graceful mid-to-upper swimmer.",0xffb8d4ce.toInt(),.071f,.17f),
         Item("5","Clownfish","Fish",8,500,"Rare","Orange reef fish with white bands.",0xffff8b40.toInt(),.095f,.16f),
         Item("6","Blue Tang","Fish",12,800,"Epic","Electric blue with a golden tail.",0xff407cfb.toInt(),.14f,.17f),
         Item("7","Cherry Shrimp","Fish",8,150,"Uncommon","A delicate bottom explorer.",0xffea6478.toInt(),.045f,.13f),
@@ -16,7 +16,7 @@ object Catalog {
         Item("9","Golden Discus","Fish",15,1500,"Epic","Radiant gold with turquoise markings.",0xfff4ce52.toInt(),.06f,.19f),
         Item("10","Lionfish","Fish",25,2200,"Legendary","Dramatic striped fins.",0xffd59364.toInt(),.06f,.21f),
         Item("11","Sapphire Koi","Fish",40,5000,"Legendary","A long, lustrous blue-and-white koi.",0xff67b9ed.toInt(),.09f,.22f),
-        Item("12","Ruby Starfish","Fish",30,3000,"Legendary","A five-armed bottom dweller.",0xffef6b65.toInt(),.025f,.16f),
+        Item("12","Mandarin Dragonet","Fish",30,3000,"Legendary","Vivid swirling colors and fluttering fins. Hovers near the aquarium floor.",0xff35aec6.toInt(),.052f,.135f),
         Item("13","Moonlight Jelly","Fish",50,8000,"Legendary","A translucent drifting bell.",0xffb2c0fa.toInt(),.04f,.21f)
     )
     val other=listOf(

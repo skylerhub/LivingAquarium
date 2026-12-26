@@ -18,7 +18,10 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     private val art=Art(context)
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private data class Swimmer(val id:Long,val kind:Int,var x:Float,var y:Float,var heading:Float,var goal:Float,var timer:Float,var speed:Float,var phase:Float,var face:Float,var rest:Float=0f,var visit:Visit?=null,var habitatCooldown:Float=2f+Random.nextFloat()*6f,var depth:Float=Random.nextFloat(),var burst:Float=0f,var depthGoal:Float=depth,var depthTimer:Float=3f+Random.nextFloat()*5f,var deathPose:Float=0f)
+    private data class Swimmer(val id:Long,val kind:Int,var x:Float,var y:Float,var heading:Float,var goal:Float,var timer:Float,var speed:Float,var phase:Float,var face:Float,var rest:Float=0f,var visit:Visit?=null,var habitatCooldown:Float=2f+Random.nextFloat()*6f,var depth:Float=Random.nextFloat(),var burst:Float=0f,var depthGoal:Float=depth,var depthTimer:Float=3f+Random.nextFloat()*5f,var deathPose:Float=0f,
+        var faceGoal:Float=face,var avoidX:Float=0f,var avoidY:Float=0f,var avoidPressure:Float=0f,
+        var steerTargetX:Float=0f,var steerTargetY:Float=0f,var pressureTarget:Float=0f,
+        var yieldDepth:Float=depth,var yieldTime:Float=0f,var escapeX:Float=0f,var escapeY:Float=0f,var escapeTime:Float=0f,var boundaryTime:Float=0f)
     // Visits are visual simulation state, not save data or a second source of rewards.
     private data class Visit(val index:Int,val id:String,val x:Float,val y:Float,val route:DecorHabitat.Route,val points:List<DecorHabitat.Point>,val approach:List<DecorHabitat.Point>,val test:Boolean=false,
                              var approachIndex:Int=0,var stage:Int=0,var restLeft:Float=route.seconds,var elapsed:Float=0f,var conceal:Float=0f,var progress:Float=0f,var segmentStartX:Float=0f,var segmentStartY:Float=0f)
@@ -51,9 +54,69 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         return solids
     }
-    private fun body(f:Swimmer,pet:Pet)=AquariumDepth.body(f.kind,Catalog.fish[f.kind].size*(1.08f+pet.growth*.002f),f.depth)
+    private fun body(f:Swimmer,pet:Pet)=AquariumDepth.body(f.kind,CreatureMotion.visualSize(f.kind,pet.growth),f.depth)
     private fun ground(f:Swimmer,pet:Pet,aspect:Float)=TankTerrain.contact(state.backgroundId,wallpaper,f.depth,f.kind,body(f,pet),aspect)
     private fun swimBottom(f:Swimmer,pet:Pet,aspect:Float)=TankTerrain.swimBottom(state.backgroundId,wallpaper,f.depth,body(f,pet),aspect)
+    private fun preferredFloor(f:Swimmer,pet:Pet,aspect:Float)=
+        if(CreatureMotion.bottom(f.kind))ground(f,pet,aspect)-(if(f.kind==12).022f else 0f) else swimBottom(f,pet,aspect)
+    private var steerClock=0f
+    // Evaluate pairs from a simultaneous snapshot once per steering tick.
+    // Rendered motion and the face turn interpolate independently every frame.
+    private fun refreshSteering(aspect:Float,blockers:List<AquariumDepth.Solid>){
+        val swimmers=ArrayList<Swimmer>(fish.size)
+        val agents=ArrayList<SwimSteering.Agent>(fish.size)
+        for(f in fish){
+            val pet=fishById[f.id] ?: continue
+            if(pet.dead||f.visit?.conceal?.let{it>.4f}==true)continue
+            val b=body(f,pet)
+            swimmers.add(f);agents.add(SwimSteering.Agent(f.id,f.kind,f.x,f.y*aspect,f.depth,cos(f.heading)*f.speed,sin(f.heading)*f.speed,b.hx,b.hy,f.visit==null))
+        }
+        val plans=SwimSteering.plan(agents)
+        for(i in swimmers.indices){
+            val f=swimmers[i];val a=agents[i];val plan=plans[i]
+            if(f.visit!=null){f.steerTargetX=0f;f.steerTargetY=0f;f.pressureTarget=0f;continue}
+            var ox=0f;var oy=0f;var near=0f
+            val large=body(f,fishById[f.id]!!).large
+            // Steer before the body hits placed equipment/decor. Strict
+            // collision footprints from v2.2.1 remain the final safety check.
+            for(solid in blockers){
+                if(!solid.strict&&!(solid.largeOnly&&large)&&!AquariumDepth.sameDepth(f.depth,solid))continue
+                val r=solid.box;val l=r.left-a.hx-.012f;val rr=r.right+a.hx+.012f
+                val top=r.top-a.hy-.012f;val bottom=r.bottom+a.hy+.012f
+                val aheadX=a.x+a.vx*.50f;val aheadY=a.y+a.vy*.50f
+                val qx=aheadX.coerceIn(l,rr);val qy=aheadY.coerceIn(top,bottom)
+                val distance=hypot(aheadX-qx,aheadY-qy)
+                if(distance>=.105f)continue
+                val strength=((.105f-distance)/.105f).coerceIn(0f,1f)
+                // Nearest side of expanded footprint from current position.
+                var dx=a.x-a.x.coerceIn(l,rr);var dy=a.y-a.y.coerceIn(top,bottom)
+                var norm=hypot(dx,dy)
+                if(norm<.0001f){
+                    val left=abs(a.x-l);val right=abs(rr-a.x);val up=abs(a.y-top);val down=abs(bottom-a.y)
+                    val nearest=minOf(left,right,up,down)
+                    dx=when(nearest){left->-1f;right->1f;else->0f};dy=when(nearest){up->-1f;down->1f;else->0f};norm=hypot(dx,dy).coerceAtLeast(.001f)
+                }
+                val ux=dx/norm;val uy=dy/norm
+                val side=if(abs(a.vx*uy-a.vy*ux)>.025f){if(a.vx*uy-a.vy*ux>=0f)1f else -1f}else if(f.id%2L==0L)1f else -1f
+                ox+=(ux*.90f-uy*side*.55f)*strength;oy+=(uy*.90f+ux*side*.55f)*strength
+                near=max(near,strength*.75f)
+            }
+            f.steerTargetX=(plan.x+ox).coerceIn(-2f,2f);f.steerTargetY=(plan.y+oy).coerceIn(-2f,2f)
+            f.pressureTarget=max(plan.pressure,near)
+            // Hold a selected passing depth for long enough to complete the pass.
+            if(f.yieldTime<=0f&&abs(plan.depth)>.24f){
+                f.yieldDepth=(f.depth+sign(plan.depth)*.26f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX)
+                f.yieldTime=2.25f;f.depthTimer=max(f.depthTimer,3f)
+            }
+        }
+    }
+    private fun turnFace(f:Swimmer,dt:Float){
+        if(f.kind==13){f.face=1f;return}
+        val direction=cos(f.heading)
+        // Hysteresis: nearly vertical swimming does not alternate mirror states.
+        if(direction>.24f)f.faceGoal=1f else if(direction<-.24f)f.faceGoal=-1f
+        f.face=SwimSteering.smooth(f.face,f.faceGoal,dt,5f)
+    }
     private fun updateDepth(f:Swimmer,pet:Pet,dt:Float,aspect:Float,blockers:List<AquariumDepth.Solid>,feeding:Boolean){
         val visit=f.visit
         f.depthTimer-=dt
@@ -70,11 +133,13 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                     DecorHabitat.Behavior.PERCH->z+.16f
                 }
             }
-            feeding&&f.kind!=12->.64f
+            f.yieldTime>0f->f.yieldDepth
+            // Feeding is still attractive, but not every fish is pulled to one depth.
+            feeding&&!CreatureMotion.bottom(f.kind)->(.32f+CreatureMotion.spread(f.id,.27)*.48f)
             else->f.depthGoal
         }
         val safe=AquariumDepth.safeGoal(f.x,f.y*aspect,f.depth,goal,body(f,pet),blockers,visit?.index ?: Int.MIN_VALUE)
-        f.depth=AquariumDepth.ease(f.depth,safe,dt,if(visit!=null).95f else if(f.kind==12).22f else .50f)
+        f.depth=AquariumDepth.ease(f.depth,safe,dt,if(visit!=null).95f else if(f.yieldTime>0f).85f else if(CreatureMotion.bottom(f.kind)).32f else .47f)
     }
     /** Block movement into a solid on the same depth plane. Heading and depth
      * both change smoothly; existing collisions can resolve without teleporting. */
@@ -82,18 +147,30 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         val b=body(f,pet)
         val floorLimit=if(f.kind==7||f.kind==12)ground(f,pet,aspect)+.025f else swimBottom(f,pet,aspect)
         if(f.y>floorLimit)f.y=floorLimit
-        val hit=AquariumDepth.blocked(nx,ny*aspect,f.depth,b,blockers,exclude)
-        if(hit==null){f.x=nx;f.y=ny;return}
-        if(!hit.strict&&!(hit.largeOnly&&b.large)){f.depthGoal=AquariumDepth.side(f.depth,hit);f.depthTimer=5f}
-        val cx=(hit.box.left+hit.box.right)*.5f
-        val cy=(hit.box.top+hit.box.bottom)*.5f
-        val away=atan2(f.y*aspect-cy,f.x-cx)
-        f.goal=away;f.rest=0f
-        // If decoration was placed over a fish, let it swim outward.
-        if(AquariumDepth.overlaps(f.x,f.y*aspect,b,hit)&&
-            hypot(nx-cx,ny*aspect-cy)>hypot(f.x-cx,f.y*aspect-cy)){
-            f.x=nx;f.y=ny
-        }else f.speed*=exp(-dt*5f)
+        val safeY=ny.coerceAtMost(floorLimit)
+        val hit=AquariumDepth.blocked(nx,safeY*aspect,f.depth,b,blockers,exclude)
+        if(hit==null){f.x=nx;f.y=safeY;return}
+        if(!hit.strict&&!(hit.largeOnly&&b.large)&&f.yieldTime<=0f){
+            f.yieldDepth=AquariumDepth.side(f.depth,hit);f.yieldTime=2.2f
+        }
+        val cx=(hit.box.left+hit.box.right)*.5f;val cy=(hit.box.top+hit.box.bottom)*.5f
+        // If an item was moved over a fish, permit outward travel.
+        if(AquariumDepth.overlaps(f.x,f.y*aspect,b,hit)&&hypot(nx-cx,safeY*aspect-cy)>hypot(f.x-cx,f.y*aspect-cy)){
+            f.x=nx;f.y=safeY;return
+        }
+        // Slide along a free axis instead of stopping and reversing on every frame.
+        val canX=AquariumDepth.blocked(nx,f.y*aspect,f.depth,b,blockers,exclude)==null
+        val canY=AquariumDepth.blocked(f.x,safeY*aspect,f.depth,b,blockers,exclude)==null
+        if(canX&&abs(nx-f.x)>.00001f)f.x=nx
+        else if(canY&&abs(safeY-f.y)>.00001f)f.y=safeY
+        else f.speed*=exp(-dt*1.8f)
+        if(f.escapeTime<=0f){
+            val dx=f.x-cx;val dy=f.y*aspect-cy;val mag=hypot(dx,dy).coerceAtLeast(.001f)
+            // Short, stable escape influence, not a rewrite of the wander heading.
+            f.escapeX=dx/mag;f.escapeY=dy/mag
+            if(abs(dx)+abs(dy)<.001f){f.escapeX=if(f.id%2L==0L)1f else -1f}
+            f.escapeTime=.95f;f.rest=0f
+        }
     }
     private data class Pellet(var x:Float,var y:Float,val premium:Boolean,var age:Float=0f)
     private data class Spark(val x:Float,val y:Float,var life:Float=1f)
@@ -161,10 +238,14 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         set(v){field=v;last=SystemClock.elapsedRealtime();if(v&&!wallpaper)invalidate()}
     init{state.advance();if(!wallpaper){state.refreshProduction();state.save()};syncFish();refreshPiles(false)}
     private fun syncFish(){
-        refreshPetIndex();val pets=state.displayPets();val key=pets.joinToString(","){it.id.toString()};if(key==rosterKey)return;rosterKey=key
+        refreshPetIndex();val pets=state.displayPets();val key=pets.joinToString(","){"${it.id}:${it.kind}"};if(key==rosterKey)return;rosterKey=key
         val pool=fish.toMutableList();fish.clear()
         for(pet in pets){val match=pool.indexOfFirst{it.id==pet.id&&it.kind==pet.kind};if(match>=0)fish.add(pool.removeAt(match))else{
-            val k=pet.kind;val a=Random.nextFloat()*6.283f;val z=.08f+Random.nextFloat()*.84f;fish.add(Swimmer(pet.id,k,.17f+Random.nextFloat()*.66f,if(k==7||k==12)AquariumDepth.floorY(z,wallpaper,k) else .19f+Random.nextFloat()*.57f,a,a,1f,Catalog.fish[k].speed*.8f,Random.nextFloat()*6.283f,if(cos(a)>0)1f else -1f,depth=z))
+            val k=pet.kind;val a=Random.nextFloat()*6.283f
+            val z=.08f+CreatureMotion.spread(pet.id,.13)*.84f
+            val zone=CreatureMotion.zone(k);val ratio=zone.low+(zone.high-zone.low)*CreatureMotion.spread(pet.id,.43)
+            val y=if(CreatureMotion.bottom(k))AquariumDepth.floorY(z,wallpaper,k)-.022f else .12f+ratio*(if(wallpaper).54f else .66f)
+            fish.add(Swimmer(pet.id,k,.17f+CreatureMotion.spread(pet.id,.69)*.66f,y,a,a,.6f+Random.nextFloat()*3f,Catalog.fish[k].speed*.8f,Random.nextFloat()*6.283f,if(cos(a)>0)1f else -1f,depth=z))
         }}
     }
     private fun refreshPiles(animate:Boolean){
@@ -184,7 +265,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         last=SystemClock.elapsedRealtime();saveClock=0f
     }
     fun sync(){state.advance();syncFish();refreshPiles(true);if(!wallpaper)state.save();invalidate();changed()}
-    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();suction.clear();oldScene=null;sceneFade=0f;knownGold=emptySet();goldFloorKey="";goldFloor=null;autoClock=0f;cancelPlacement();sync()}
+    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();suction.clear();oldScene=null;sceneFade=0f;knownGold=emptySet();goldFloorKey="";goldFloor=null;autoClock=0f;steerClock=0f;cancelPlacement();sync()}
     fun startDecorating(){
         inspectMode=false;decorateMode=true;fish.forEach{if(it.visit!=null)endVisit(it)};selected=null;placementId=null;draft=null;dragging=false
         modeChanged();invalidate()
@@ -302,7 +383,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         if(e.action==MotionEvent.ACTION_DOWN&&width>0&&height>0){
             val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
             if(inspectMode){
-                val f=fish.filter{hypot((it.x-x)*w,(it.y-y)*h)<w*max(.04f,Catalog.fish[it.kind].size*AquariumDepth.scale(it.depth)*.72f)}
+                val f=fish.filter{hypot((it.x-x)*w,(it.y-y)*h)<w*max(.04f,CreatureMotion.visualSize(it.kind,fishById[it.id]?.growth ?: 0f)*AquariumDepth.scale(it.depth)*.85f)}
                     .maxByOrNull{it.depth}
                 if(f!=null){inspect(f.id)}else feedback("Tap directly on a fish")
                 return true
@@ -377,7 +458,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         for(i in choices){
             val d=state.placements[i]
             val left=if(SideDecor.isSide(d.id))d.x<.5f else f.x<d.x
-            val r=DecorHabitat.route(d.id,f.kind,left,Catalog.fish[f.kind].size*(1.08f+pet.growth*.002f)) ?: continue
+            val r=DecorHabitat.route(d.id,f.kind,left,CreatureMotion.visualSize(f.kind,pet.growth)) ?: continue
             val span=DecorGeometry.size(d.id)*DecorHabitat.scale(d.id)
             val cy=displayY(d.y)
             val enclosed=r.behavior==DecorHabitat.Behavior.TUNNEL||r.behavior==DecorHabitat.Behavior.SHELTER
@@ -395,7 +476,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 if(pts.drop(1).dropLast(1).any{it.x !in .04f.. .96f||it.y !in .07f.. .98f})continue
             }else{
                 for(k in pts.indices)pts[k]=DecorHabitat.Point(pts[k].x.coerceIn(.065f,.935f),pts[k].y.coerceIn(.065f,.94f))
-                if(pts[pts.size/2].y>swimBottom(f,pet,aspect)&&f.kind!=7)continue
+                if(pts[pts.size/2].y>swimBottom(f,pet,aspect)&&!CreatureMotion.bottom(f.kind))continue
             }
             val path=approachPath(f,pet,pts.first(),i,aspect) ?: continue
             // Reserve only routes whose projected entrance/exit aren't obstructed.
@@ -458,8 +539,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             f.x=nx;f.y=ny
             f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)
         }
-        val wanted=cos(f.heading).coerceIn(-1f,1f)
-        f.face+=(wanted-f.face)*(1f-exp(-dt*5f))
+        turnFace(f,dt)
         // Enter through the actual mouth, move through a distinct interior, emerge
         // through the other mouth (or the same mouth for a cave). Perspective
         // shrinks the fish as it turns into the opening; the solid wall hides it.
@@ -473,31 +553,6 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             v.stage++;v.segmentStartX=f.x;v.segmentStartY=f.y;v.progress=0f
         }
         return true
-    }
-    /** Starfish stay on the sand plane, moving slowly with fivefold body symmetry.
-     * Their heading rotates only in that plane and they never flip on two arms. */
-    private fun crawlStarfish(f:Swimmer,pet:Pet,dt:Float,w:Float,h:Float,target:Pellet?,blockers:List<AquariumDepth.Solid>){
-        val aspect=h/w;val floor=ground(f,pet,aspect)
-        f.timer-=dt;f.rest=(f.rest-dt).coerceAtLeast(0f)
-        if(f.timer<=0f){
-            f.goal+=Random.nextFloat()*1.2f-.6f;f.timer=4f+Random.nextFloat()*6f
-            if(Random.nextFloat()<.38f)f.rest=2f+Random.nextFloat()*4f
-        }
-        if(target!=null){
-            f.goal=atan2((target.y.coerceIn(floor-.035f,floor+.035f)-f.y)*aspect,target.x-f.x)
-            if(hypot(target.x-f.x,(target.y-f.y)*aspect)<.044f){pellets.remove(target);state.eat(f.id,target.premium);sparks.add(Spark(f.x,f.y));changed()}
-        }else if(f.x<.12f||f.x>.88f||f.y<floor-.035f||f.y>floor+.035f){
-            f.goal=atan2((floor-f.y)*aspect,.5f-f.x)
-        }
-        // Stay on substrate, and steer around the footprints of bottom ornaments.
-        val delta=atan2(sin(f.goal-f.heading),cos(f.goal-f.heading))
-        f.heading+=delta*(1f-exp(-dt*.85f))
-        val speed=(if(target!=null).017f else if(f.rest>0f)0f else .009f+.002f*sin(clock*.8f+f.phase))*Ecosystem.activity(pet)
-        f.speed+=(speed-f.speed)*(1f-exp(-dt*2f));f.speed=min(f.speed,.019f)
-        val nx=(f.x+cos(f.heading)*f.speed*dt).coerceIn(.075f,.925f)
-        val ny=(f.y+(floor-f.y)*(1f-exp(-dt*.9f))+sin(f.heading)*f.speed*dt*.16f/aspect).coerceIn(floor-.022f,floor+.022f)
-        moveFree(f,pet,nx,ny,aspect,blockers,dt)
-        f.phase+=dt*CreatureMotion.phaseRate(12,f.speed)*Ecosystem.activity(pet);f.face=1f
     }
     private fun step(dt:Float,w:Float,h:Float){
         clock+=dt;saveClock+=dt
@@ -514,11 +569,14 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
             if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35}){val d=state.gearPositions["auto"];feed(d?.x ?: .5f,((d?.y ?: .09f)+.05f).coerceAtMost(.78f),true)}}}
         }
-        // Build the floor obstacles once per frame, not once per starfish.
+        // Physical obstacles use cached footprints. Pair planning has its own
+        // fixed lower-frequency clock; animation doesn't wait for planning ticks.
         val blockers=updateSolids(h/w)
+        steerClock-=dt
+        if(steerClock<=0f){refreshSteering(h/w,blockers);steerClock=if(wallpaper)SwimSteering.WALL_PERIOD else SwimSteering.APP_PERIOD}
         for(f in fish){
             val pet=fishById[f.id] ?: continue
-            val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12;val aspect=h/w
+            val s=Catalog.fish[f.kind];val bottom=CreatureMotion.bottom(f.kind);val aspect=h/w
             if(pet.dead){
                 f.visit=null;f.speed=0f;f.deathPose=(f.deathPose+dt*.55f).coerceAtMost(1f)
                 val targetY=if(bottom)ground(f,pet,aspect) else max(.055f,body(f,pet).hy/aspect+.012f)
@@ -532,15 +590,18 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 continue
             }
             val motion=CreatureMotion.profile(f.kind)
-            val floor=if(bottom)ground(f,pet,aspect) else swimBottom(f,pet,aspect)
-            if(f.kind!=12){f.timer-=dt;f.rest=(f.rest-dt).coerceAtLeast(0f)}
+            val floor=preferredFloor(f,pet,aspect)
+            f.timer-=dt;f.rest=(f.rest-dt).coerceAtLeast(0f)
+            f.yieldTime=(f.yieldTime-dt).coerceAtLeast(0f);f.escapeTime=(f.escapeTime-dt).coerceAtLeast(0f);f.boundaryTime=(f.boundaryTime-dt).coerceAtLeast(0f)
+            f.avoidX=SwimSteering.smooth(f.avoidX,f.steerTargetX,dt,4.5f)
+            f.avoidY=SwimSteering.smooth(f.avoidY,f.steerTargetY,dt,4.5f)
+            f.avoidPressure=SwimSteering.smooth(f.avoidPressure,f.pressureTarget,dt,4f)
             f.burst=(f.burst-dt).coerceAtLeast(0f)
             val target=if(!wallpaper&&!inspectMode&&!decorateMode&&pet.hunger>12&&!(pet.illness==Illness.DIGESTIVE&&pet.hunger<65f))pellets.filter{
                 if(bottom)it.y>=TankTerrain.horizon(state.backgroundId,wallpaper)-.07f
                 else it.y<=floor+(body(f,pet).hy/h*w)*.65f
             }.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
             updateDepth(f,pet,dt,h/w,blockers,target!=null)
-            if(f.kind==12){crawlStarfish(f,pet,dt,w,h,target,blockers);continue}
             f.habitatCooldown-=dt
             if(f.visit==null&&pet.health>=45f&&(pet.illness==null||pet.treatmentHours>0f)&&f.habitatCooldown<=0f&&clock>=nextHabitatAttempt&&target==null&&!inspectMode&&!decorateMode){
                 f.habitatCooldown=4f+Random.nextFloat()*5f;nextHabitatAttempt=clock+.4f
@@ -549,57 +610,87 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             if(pet.illness!=null&&pet.treatmentHours<=0f&&f.visit?.stage==0)endVisit(f)
             if(pet.illness!=null&&pet.treatmentHours<=0f)f.visit?.restLeft=0f
             if(advanceVisit(f,pet,dt,w,h,target!=null,blockers))continue
+            var baseAngle=f.goal
             if(target!=null){
-                f.goal=atan2((target.y-f.y)*h,(target.x-f.x)*w)
+                baseAngle=atan2((target.y-f.y)*aspect,target.x-f.x)
                 if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
                     pellets.remove(target);state.eat(f.id,target.premium);sparks.add(Spark(f.x,f.y));state.popMessage()?.let{feedback(it)};changed()
                 }
-            }else if(f.timer<=0){
-                f.goal+=(Random.nextFloat()*2f-1f)*motion.wander;f.timer=motion.period*(.7f+Random.nextFloat()*.65f)
-                if(f.kind==8)f.goal=atan2(sin(f.goal)*1.35f,cos(f.goal)*.72f)
-                if(f.kind==13)f.goal=atan2(sin(f.goal)*1.6f,cos(f.goal)*.4f)
+            }else if(f.timer<=0f){
+                f.goal=SwimSteering.wrap(f.goal+(Random.nextFloat()*2f-1f)*motion.wander)
+                f.timer=motion.period*(.7f+Random.nextFloat()*.65f)
+                if(f.kind==8)f.goal=atan2(sin(f.goal)*1.2f,cos(f.goal)*.85f)
+                if(f.kind==13)f.goal=atan2(sin(f.goal)*1.4f,cos(f.goal)*.68f)
+                if(bottom)f.goal=atan2(sin(f.goal)*.30f,cos(f.goal))
                 if(f.kind==7&&Random.nextFloat()<.18f)f.burst=1.1f
-                if(Random.nextFloat()<motion.pauseChance+(if(pet.illness!=null).45f else 0f))f.rest=motion.pauseMin+Random.nextFloat()*(motion.pauseMax-motion.pauseMin)
-                // Loose schooling for social species; nearby neighbors align while retaining space.
+                if(Random.nextFloat()<motion.pauseChance+(if(pet.illness!=null).35f else 0f))f.rest=motion.pauseMin+Random.nextFloat()*(motion.pauseMax-motion.pauseMin)
+                // Social fish align only with nearby members of their own species.
+                // No pull toward the school center when already in comfortable range.
                 if(motion.schooling>0f){
-                    val school=fish.filter{it!==f&&fishById[it.id]?.dead!=true&&it.visit==null&&it.kind==f.kind&&abs(it.depth-f.depth)<.27f&&hypot(it.x-f.x,(it.y-f.y)*h/w)<.31f}
-                    if(school.isNotEmpty()){
-                        val vx=school.map{cos(it.heading)}.average().toFloat();val vy=school.map{sin(it.heading)}.average().toFloat()
-                        val cx=school.map{it.x}.average().toFloat();val cy=school.map{it.y}.average().toFloat()
-                        val toward=atan2((cy-f.y)*h,(cx-f.x)*w)
-                        val align=motion.schooling*.70f;val cohesion=motion.schooling*.25f;val own=1f-align-cohesion
-                        f.goal=atan2(vy*align+sin(f.goal)*own+sin(toward)*cohesion,vx*align+cos(f.goal)*own+cos(toward)*cohesion)
+                    var vx=0f;var vy=0f;var cx=0f;var cy=0f;var n=0
+                    for(other in fish){
+                        if(other===f||other.kind!=f.kind||other.visit!=null||fishById[other.id]?.dead==true||abs(other.depth-f.depth)>.24f)continue
+                        val distance=hypot(other.x-f.x,(other.y-f.y)*aspect)
+                        if(distance<.12f||distance>.33f)continue
+                        vx+=cos(other.heading);vy+=sin(other.heading);cx+=other.x;cy+=other.y;n++
+                    }
+                    if(n>0){
+                        val tx=cx/n-f.x;val ty=(cy/n-f.y)*aspect
+                        val dist=hypot(tx,ty)
+                        val cohesion=if(dist>.23f)motion.schooling*.16f else 0f
+                        val align=motion.schooling*.47f
+                        val hx=cos(f.goal)*(1f-align-cohesion)+vx/n*align+tx/dist.coerceAtLeast(.001f)*cohesion
+                        val hy=sin(f.goal)*(1f-align-cohesion)+vy/n*align+ty/dist.coerceAtLeast(.001f)*cohesion
+                        f.goal=atan2(hy,hx)
                     }
                 }
+                baseAngle=f.goal
             }
-            if(target==null){
-                val radius=s.size*AquariumDepth.scale(f.depth)*.83f
-                val aspect=h/w
-                val near=fish.firstOrNull{
-                    val dx=it.x-f.x;val dy=(it.y-f.y)*aspect
-                    it!==f&&fishById[it.id]?.dead!=true&&abs(it.depth-f.depth)<.20f&&run{val r=max(radius,Catalog.fish[it.kind].size*AquariumDepth.scale(it.depth)*.65f);dx*dx+dy*dy<r*r}
-                }
-                if(near!=null){
-                    val away=atan2((f.y-near.y)*h,(f.x-near.x)*w)
-                    f.depthGoal=(f.depth+if(f.depth>=near.depth).24f else -.24f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX)
-                    f.depthTimer=4f
-                    val avoid=if(Catalog.fish[near.kind].size>s.size*1.3f).38f else .24f
-                    f.goal=atan2(sin(f.goal)*(1f-avoid)+sin(away)*avoid,cos(f.goal)*(1f-avoid)+cos(away)*avoid)
+            val envelope=body(f,pet)
+            val edge=(envelope.hx+TankTerrain.inset(state.backgroundId,wallpaper,f.y)).coerceIn(.075f,.38f)
+            val top=max(.06f,envelope.hy/aspect+.008f)
+            val lower=preferredFloor(f,pet,aspect).coerceAtLeast(top+.01f)
+            val upper=if(bottom)(lower-(if(f.kind==12).10f else .14f)).coerceAtLeast(top) else top
+            val marginY=if(bottom).049f else .12f
+            val edgeX=SwimSteering.edgePush(f.x,edge,1f-edge,.13f)
+            val edgeY=SwimSteering.edgePush(f.y*aspect,upper*aspect,lower*aspect,marginY)
+            // Reflect the persistent wander goal once at a strong boundary,
+            // preventing a repeated approach-and-retreat at the same wall.
+            if(target==null&&f.boundaryTime<=0f){
+                val gx=cos(baseAngle);val gy=sin(baseAngle)
+                val reflectX=abs(edgeX)>.65f&&edgeX*gx<0f
+                val reflectY=abs(edgeY)>.65f&&edgeY*gy<0f
+                if(reflectX||reflectY){
+                    f.goal=atan2(if(reflectY)-gy else gy,if(reflectX)-gx else gx)
+                    baseAngle=f.goal;f.boundaryTime=1.4f
                 }
             }
-            if(f.x<max(.12f,body(f,pet).hx+TankTerrain.inset(state.backgroundId,wallpaper,f.y)+.015f)||f.x>1f-max(.12f,body(f,pet).hx+TankTerrain.inset(state.backgroundId,wallpaper,f.y)+.015f)||(!bottom&&(f.y<.11f||f.y>=floor-.012f)))f.goal=atan2(((if(bottom)floor else .46f)-f.y)*h,(.5f-f.x)*w)
-            if(bottom&&f.burst<=0f&&(f.y<floor-.035f||f.y>floor+.035f))f.goal=atan2((floor-f.y)*h,cos(f.heading)*w*.18f)
-            if(pet.illness==Illness.GILL_STRESS&&!bottom&&target==null&&f.y>.24f)f.goal=atan2(-.18f,cos(f.heading)*.12f)
-            val delta=atan2(sin(f.goal-f.heading),cos(f.goal-f.heading));f.heading+=delta*(1f-exp(-dt*motion.turn))
-            val goalSpeed=s.speed*(if(target!=null)1.45f else if(f.burst>0f)1.7f else if(f.rest>0f).13f else motion.cruise*CreatureMotion.thrust(f.kind,f.phase,clock))*Ecosystem.activity(pet)*(1f+pet.rarity.ordinal*.025f)
-            f.speed+=(goalSpeed-f.speed)*(1f-exp(-dt*2.6f))
-            val edge=(body(f,pet).hx+TankTerrain.inset(state.backgroundId,wallpaper,f.y)).coerceIn(.075f,.38f)
+            val zone=if(!bottom&&target==null)SwimSteering.zonePush((f.y-top)/(lower-top).coerceAtLeast(.01f),CreatureMotion.zone(f.kind)) else 0f
+            // Blend the forces without mutating the persistent wander direction.
+            // Feed has priority but fish still gently spread around a pellet.
+            val avoidWeight=if(target==null)1.0f else .65f
+            val escaping=(f.escapeTime/.95f).coerceIn(0f,1f)*1.4f
+            var vx=cos(baseAngle)+f.avoidX*avoidWeight+edgeX*1.75f+f.escapeX*escaping
+            var vy=sin(baseAngle)*(if(bottom&&target==null).38f else 1f)+f.avoidY*avoidWeight+edgeY*1.65f+zone+f.escapeY*escaping
+            // Near-floor dragonet uses a gentle hover, not the old starfish crawl.
+            if(f.kind==12&&target==null){
+                val hover=lower-.035f+.012f*sin(clock*.72f+CreatureMotion.spread(f.id)*6.28f)
+                vy+=((hover-f.y)*aspect*5f).coerceIn(-.75f,.75f)
+            }
+            if(pet.illness==Illness.GILL_STRESS&&!bottom&&target==null&&f.y>.24f)vy-=.80f
+            // A pure head-on force cancellation must not create a new random angle.
+            val desiredHeading=if(abs(vx)+abs(vy)>.035f)atan2(vy,vx) else f.heading
+            f.heading=SwimSteering.heading(f.heading,desiredHeading,dt,motion.turn)
+            val pace=if(target!=null)1.42f else if(f.burst>0f)1.55f else if(f.rest>0f){
+                if(f.avoidPressure>.25f||f.escapeTime>0f||abs(edgeX)>.45f||abs(edgeY)>.45f).46f else if(f.kind==12).16f else .13f
+            }else motion.cruise*CreatureMotion.thrust(f.kind,f.phase,clock)
+            val goalSpeed=s.speed*pace*SwimSteering.speedFactor(f.avoidPressure)*Ecosystem.activity(pet)*(1f+pet.rarity.ordinal*.025f)
+            f.speed=SwimSteering.smooth(f.speed,goalSpeed,dt,2.4f)
             val nx=(f.x+cos(f.heading)*f.speed*dt).coerceIn(edge,1f-edge)
-            val top=max(.06f,body(f,pet).hy/aspect+.008f)
-            val limit=if(bottom)ground(f,pet,aspect) else swimBottom(f,pet,aspect)
-            val ny=(f.y+sin(f.heading)*f.speed*dt*w/h).coerceIn(if(bottom)(limit-.14f).coerceAtLeast(top) else top,limit.coerceAtLeast(top))
+            val ny=(f.y+sin(f.heading)*f.speed*dt/aspect).coerceIn(min(upper,f.y),max(lower,f.y))
             moveFree(f,pet,nx,ny,h/w,blockers,dt)
-            f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)*(1f+pet.rarity.ordinal*.045f)*Ecosystem.activity(pet);val wanted=if(f.kind==13)1f else cos(f.heading).coerceIn(-1f,1f);f.face+=(wanted-f.face)*(1f-exp(-dt*5f))
+            f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)*(1f+pet.rarity.ordinal*.045f)*Ecosystem.activity(pet)
+            turnFace(f,dt)
         }
         sparks.forEach{it.life-=dt};sparks.removeAll{it.life<=0f}
     }
@@ -622,26 +713,29 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     private fun drawSwimmer(c:Canvas,f:Swimmer,w:Float,h:Float){
         val pet=fishById[f.id] ?: return
-        val s=Catalog.fish[f.kind];val fSign=if(f.face>=0)1f else -1f
+        val fSign=if(f.face>=0)1f else -1f
         val v=f.visit
         val perched=v!=null&&v.route.behavior==DecorHabitat.Behavior.PERCH&&v.stage==v.route.restIndex&&f.speed<.012f
         val tilt=when{
             pet.dead->if(f.kind==7||f.kind==12)0f else 180f*f.deathPose
-            f.kind==12->f.heading*180f/PI.toFloat()
+            f.kind==12->sin(f.heading)*f.face*9f
+            f.kind==4->sin(f.heading)*f.face*19f
             f.kind==13->sin(f.heading)*-5f
             perched->0f
             f.kind==8->sin(f.heading)*5f
             f.kind==7->if(f.burst>0f)(sin(f.heading)*fSign*18f) else 0f
-            else->(sin(f.heading)*fSign*28f+(if(pet.illness==Illness.FIN_ROT)sin(clock*2.1f+f.phase)*4f else 0f)).coerceIn(-32f,32f)
+            else->(sin(f.heading)*f.face*25f+(if(pet.illness==Illness.FIN_ROT)sin(clock*2.1f+f.phase)*4f else 0f)).coerceIn(-32f,32f)
         }
         val inside=v!=null&&(v.route.behavior==DecorHabitat.Behavior.TUNNEL||v.route.behavior==DecorHabitat.Behavior.SHELTER)&&!inspectMode&&!decorateMode
         val conceal=if(inside)v!!.conceal else 0f
         if(inside&&conceal>.995f)return
-        val baseSize=s.size*w*(1.08f+pet.growth*.002f)*AquariumDepth.scale(f.depth)
+        val baseSize=CreatureMotion.visualSize(f.kind,pet.growth)*w*AquariumDepth.scale(f.depth)
         val size=baseSize*(1f-.50f*conceal)
-        val face=if(f.kind==12||f.kind==13)1f else fSign*(.56f+.44f*abs(f.face))*(1f-.72f*conceal)
-        if(f.kind==12){
-            color(0x55061125);c.drawOval(f.x*w-size*.49f,f.y*h-size*.13f,f.x*w+size*.49f,f.y*h+size*.21f,p)
+        val face=if(f.kind==13)1f else fSign*max(.10f,abs(f.face))*(1f-.72f*conceal)
+        if(f.kind==12&&f.visit==null&&!pet.dead){
+            // Subtle substrate shadow appears beneath the hovering fish.
+            val yy=ground(f,pet,h/w)*h+size*.46f
+            color(0x23061125);c.drawOval(f.x*w-size*.52f,yy-size*.08f,f.x*w+size*.52f,yy+size*.08f,p)
         }
         // Only the near-mouth part of an underground visit is drawn in the
         // aperture, not the whole fish behind a transparent PNG.
