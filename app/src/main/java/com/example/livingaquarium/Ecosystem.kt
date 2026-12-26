@@ -15,7 +15,12 @@ enum class Illness(val label:String,val medicine:String,val symptom:String) {
 object Ecosystem {
     const val STEP=15L*60000L
     const val MAX_ELAPSED=168L*3600000L
-    const val COURSE_HOURS=6f
+    const val COURSE_HOURS=.05f
+    const val COURSE_MS=180000L
+    fun remaining(p:Pet):String{
+        val seconds=ceil(p.treatmentHours*3600f).toInt().coerceAtLeast(0)
+        return "%02d:%02d".format(java.util.Locale.US,seconds/60,seconds%60)
+    }
     fun waterStatus(q:Float)=when{q>=80f->"Excellent";q>=60f->"Fair";q>=30f->"Poor";else->"Critical"}
     fun healthStatus(p:Pet)=when{
         p.dead->"Deceased"
@@ -57,19 +62,15 @@ object Ecosystem {
         if(p.illness==null){
             val change=when{q<30f->-1.15f;q<60f->-.55f;p.hunger>90f->-.75f;p.hunger>75f->-.12f;else->.85f}
             p.health=(p.health+hours*change).coerceIn(0f,100f)
-            if(p.health<=40f){
+            if(p.health<=40f&&now>=p.immuneUntil){
                 p.illness=illnessFor(p,q);p.sickSince=now;p.treatmentHours=0f;p.emergencyUsed=false
             }
         }else if(p.treatmentHours>0f){
-            // Treatment runs only with clean water and appropriate feeding.
-            if(q>=60f&&(!p.active||p.hunger<=85f)){
-                p.treatmentHours=(p.treatmentHours-hours).coerceAtLeast(0f)
-                p.health=(p.health+hours*2.8f).coerceAtMost(100f)
-                if(p.treatmentHours<=0f){
-                    p.illness=null;p.sickSince=0L;p.health=max(p.health,60f);p.emergencyUsed=false
-                }
-            }else{
-                p.health=(p.health-hours*.25f).coerceAtLeast(0f)
+            // A dose runs in wall time even in storage, hunger or dirty water.
+            p.treatmentHours=(p.treatmentHours-hours).coerceAtLeast(0f)
+            if(p.treatmentHours<=.0000003f){
+                p.treatmentHours=0f;p.illness=null;p.sickSince=0L
+                p.health=max(p.health,75f);p.emergencyUsed=false;p.immuneUntil=now+Treasury.HOUR
             }
         }else{
             // Typical untreated progression from 40 health takes about 26–47 hours.

@@ -5,6 +5,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.*
 
+data class TreatmentRow(val illness:Illness,val needed:Int,val stock:Int,val ids:List<Long>)
+data class TreatmentPlan(val rows:List<TreatmentRow>){
+    val ids get()=rows.flatMap{it.ids}
+    val missing get()=rows.sumOf{it.needed-it.ids.size}
+}
 data class Award(val id:String,val name:String,val description:String,val target:Int,val progress:Int,val reward:Int)
 
 /** Debug-only profile selector. Release builds always use the original player save. */
@@ -22,7 +27,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     var premium=0;private set
     var quality=100f;private set
     val hunger:Float get()=activePets().map{it.hunger}.average().let{if(it.isNaN())0f else it.toFloat()}
-    var premiumSelected=false;var fps=60;var lampOn=false;var autoOn=true;var collectorOn=false
+    var premiumSelected=false;var fps=60;var lampOn=false;var autoOn=true;var collectorOn=false;var pumpOn=true
     val pets=mutableListOf<Pet>()
     val inventory=mutableMapOf<String,Int>()
     val placements=mutableListOf<Placement>()
@@ -76,6 +81,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     var cleaned=0;private set
     var collected=0;private set
     var lastDaily=""
+    private var lastSeenUnlockLevel=1
     var message:String?=null;private set
     private var nextId=1L
     private var simulatedAt=System.currentTimeMillis()
@@ -94,14 +100,31 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         if(p.dead)return "This fish has passed away"
         val illness=p.illness ?: return "No illness to treat"
         if(p.treatmentHours>0f)return "Treatment already in progress"
-        if(!master){
+        run{
             if(count(illness.medicine)>0)change(illness.medicine,-1)
-            else if(emergency&&canEmergencyTreat(p))p.emergencyUsed=true
+            else if(!master&&emergency&&canEmergencyTreat(p))p.emergencyUsed=true
             else return "Obtain ${Catalog.get(illness.medicine)?.name ?: "medicine"} in the Shop"
         }
         p.treatmentHours=Ecosystem.COURSE_HOURS
-        Treasury.refreshRate(p,System.currentTimeMillis());save();return "Treatment started · 6 hours with clean water"
+        Treasury.refreshRate(p,System.currentTimeMillis());save();return "Treatment started · 3 minutes"
     }
+    fun treatmentPlan():TreatmentPlan=TreatmentPlan(Illness.values().mapNotNull{illness->
+        val waiting=sickPets().filter{it.illness==illness&&it.treatmentHours<=0f}.sortedWith(compareBy<Pet>{it.health}.thenBy{it.id})
+        if(waiting.isEmpty())null else TreatmentRow(illness,waiting.size,count(illness.medicine),waiting.take(count(illness.medicine)).map{it.id})
+    })
+    fun treatAll(approved:Set<Long>):String{
+        advance();var started=0
+        for(p in sickPets().filter{it.id in approved&&it.treatmentHours<=0f}.sortedWith(compareBy<Pet>{it.health}.thenBy{it.id})){
+            val med=p.illness?.medicine ?: continue
+            if(count(med)<=0)continue
+            change(med,-1);p.treatmentHours=Ecosystem.COURSE_HOURS
+            Treasury.refreshRate(p,System.currentTimeMillis());started++
+        }
+        val waiting=sickPets().count{it.treatmentHours<=0f};save()
+        return "$started fish receiving treatment · $waiting still need medicine"
+    }
+    fun unseenUnlocks()=if(master)emptyList() else Catalog.all.filter{it.level>lastSeenUnlockLevel&&it.level<=level}
+    fun acknowledgeUnlocks(){lastSeenUnlockLevel=level;save()}
     fun removeDeceased(id:Long):String{
         val p=pet(id) ?: return "Fish not found"
         if(!p.dead)return "This fish is alive"
@@ -143,14 +166,14 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",22).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
-            .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
+        val o=JSONObject().put("schema",23).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+            .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn).put("pumpOn",pumpOn).put("lastSeenUnlockLevel",lastSeenUnlockLevel)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
             .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
             .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
             .put("hiddenWallpaperGear",JSONArray(hiddenWallpaperGear.toList())).put("musicVolume",musicVolume).put("effectsVolume",effectsVolume)
-        val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname).put("illness",p.illness?.name ?: "").put("sickSince",p.sickSince).put("treatmentHours",p.treatmentHours.toDouble()).put("emergencyUsed",p.emergencyUsed).put("deadAt",p.deadAt))
+        val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname).put("illness",p.illness?.name ?: "").put("sickSince",p.sickSince).put("treatmentHours",p.treatmentHours.toDouble()).put("emergencyUsed",p.emergencyUsed).put("deadAt",p.deadAt).put("immuneUntil",p.immuneUntil))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
         val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
         val equipment=JSONArray();gearPositions.values.forEach{equipment.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
@@ -164,7 +187,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         level=o.optInt("level",1).coerceIn(1,50);xp=o.optInt("xp").coerceIn(0,Catalog.threshold(level)-1)
         coins=o.optInt("coins",150).coerceIn(0,100000000);feeds=o.optInt("feeds",30).coerceIn(0,1000000);premium=o.optInt("premium").coerceIn(0,1000000)
         quality=safeFloat(o.optDouble("quality",100.0),100f)
-        premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
+        premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn");pumpOn=o.optBoolean("pumpOn",true);lastSeenUnlockLevel=o.optInt("lastSeenUnlockLevel",level).coerceIn(1,level)
         tutorialStep=o.optInt("tutorialStep",-1).coerceIn(-1,10);tutorialReward=o.optBoolean("tutorialReward")
         rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=o.optInt("wallpaperFps",30).takeIf{it in listOf(20,30,60)} ?: 30
         musicVolume=o.optInt("musicVolume",40).coerceIn(0,100);effectsVolume=o.optInt("effectsVolume",70).coerceIn(0,100)
@@ -183,7 +206,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
                 val active=j.optBoolean("active")&&(if(j.optLong("deadAt",0L)>0L)displayPets().size<60 else activePets().size<30)
                 val p=Pet(id,k,Rarity.from(j.optInt("rarity")),j.optLong("born",now).coerceIn(0L,now),active,safeFloat(j.optDouble("hunger",55.0),55f),safeFloat(j.optDouble("health",100.0),100f),safeFloat(j.optDouble("happy",80.0),80f),safeFloat(j.optDouble("growth",0.0),0f),j.optLong("nextGold",0L),j.optLong("period",0L),j.optString("nickname").take(24),
                     Illness.parse(j.optString("illness")),j.optLong("sickSince",0L).coerceIn(0L,now),
-                    safeFloat(j.optDouble("treatmentHours",0.0),0f).coerceAtMost(Ecosystem.COURSE_HOURS),j.optBoolean("emergencyUsed"),j.optLong("deadAt",0L).coerceIn(0L,now))
+                    safeFloat(j.optDouble("treatmentHours",0.0),0f).coerceAtMost(Ecosystem.COURSE_HOURS),j.optBoolean("emergencyUsed"),j.optLong("deadAt",0L).coerceIn(0L,now),j.optLong("immuneUntil",0L).coerceIn(0L,now+Treasury.HOUR))
                 if(p.dead){p.health=0f;p.nextGold=0L;p.treatmentHours=0f}
                 else if(o.optInt("schema",0)>=22&&p.health<=0f){p.deadAt=now;p.nextGold=0L}
                 else if(o.optInt("schema",0)<22){p.health=p.health.coerceAtLeast(40f);p.illness=null;p.treatmentHours=0f;p.sickSince=0L}
@@ -211,7 +234,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         for(k in inv.keys())if(Catalog.get(k)?.group!="Fish"&&Catalog.get(k)!=null)inventory[k]=inv.optInt(k).coerceIn(0,999)
         val p=o.optJSONArray("placements") ?: JSONArray();for(i in 0 until min(p.length(),12)){val j=p.optJSONObject(i) ?: continue;val id=j.optString("id");if(Catalog.get(id)?.group=="Decor")placements.add(readPlacement(j,id,false))}
         // Give existing private test profiles immediate access to newly introduced decorations.
-        if(master){for(id in listOf("tunnel","hammock")+Illness.values().map{it.medicine})if(!inventory.containsKey(id))inventory[id]=999}
+        if(master){for(id in listOf("tunnel","hammock")+SideDecor.ids+Illness.values().map{it.medicine})if(!inventory.containsKey(id))inventory[id]=999}
         val equipment=o.optJSONArray("gearPositions") ?: JSONArray()
         for(i in 0 until min(equipment.length(),10)){val j=equipment.optJSONObject(i) ?: continue;val id=j.optString("id");if(id in gear)gearPositions[id]=readPlacement(j,id,true)}
         ensureGearPositions()
@@ -246,12 +269,13 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         val population=pets.filter{!it.dead&&(it.active||it.illness!=null)}
         if(time==now){kept.addAll(applyEvents(Treasury.due(pets,now,hours),now))}
         while(time<now){
-            val end=min(now,time+Ecosystem.STEP)
+            val nextCure=population.filter{!it.dead&&it.treatmentHours>0f}.minOfOrNull{ceil(it.treatmentHours*3600000.0).toLong().coerceAtLeast(1L)} ?: Ecosystem.STEP
+            val end=min(now,time+min(Ecosystem.STEP,nextCure))
             val elapsed=(end-time).toFloat()/Treasury.HOUR
             // Produce on the previous living schedule, then advance health. At the
             // first zero-health step the schedule is stopped permanently.
             kept.addAll(applyEvents(Treasury.due(pets,end,hours),end))
-            quality=Ecosystem.water(quality,population.count{it.active&&!it.dead},"filter" in gear,"pump" in gear,elapsed)
+            quality=Ecosystem.water(quality,population.count{it.active&&!it.dead},"filter" in gear,"pump" in gear&&pumpOn,elapsed)
             for(p in population){
                 val wasDead=p.dead
                 Ecosystem.tick(p,quality,elapsed,end)
@@ -322,7 +346,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         val bound=if(isGear).075f else .13f
         val nx=if(x.isFinite())x.coerceIn(bound,1f-bound) else .5f
         val ny=if(y.isFinite())y.coerceIn(.09f,.93f) else .8f
-        return Placement(id,nx,ny)
+        return Placement(id,if(SideDecor.isSide(id))SideDecor.anchor(nx) else nx,ny)
     }
     private fun readPlacement(j:JSONObject,id:String,isGear:Boolean)=position(id,j.optDouble("x",.5).toFloat(),j.optDouble("y",.8).toFloat(),isGear)
     private fun defaultGear(id:String)=when(id){
@@ -378,7 +402,9 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         if(reward){cleaned++;coins+=15;gainXp(10)};save();return if(reward)"Tank cleaned! +15 gold, +10 XP" else "Water is clean"
     }
     fun rescueFood():String{if(feeds+premium>0||coins>=30)return "Buy food from the shop";feeds+=10;save();return "10 emergency servings added"}
-    fun daily():String{val today=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(java.util.Date());if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=100;feeds+=20;save();return "Daily gift: +100 gold, +20 food"}
+    fun canDaily()=lastDaily!=today()
+    private fun today()=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(java.util.Date())
+    fun daily():String{val today=today();if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=100;feeds+=20;save();return "Daily gift: +100 gold, +20 food"}
     private fun seedMaster(){
         if(!master)return
         level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
@@ -388,7 +414,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         val now=System.currentTimeMillis();simulatedAt=now
         for(k in Catalog.fish.indices)for(r in Rarity.values())createPet(k,r,k==0,now)
         for(item in Catalog.other)when(item.group){"Decor","Medicine"->inventory[item.id]=999;"Gear"->gear.add(item.id)}
-        ensureGearPositions();lampOn=false;autoOn=false;collectorOn=false
+        ensureGearPositions();lampOn=false;autoOn=false;collectorOn=false;pumpOn=true;lastSeenUnlockLevel=50
         ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});backgroundId=Catalog.DEFAULT_BACKGROUND
     }
     fun resetMaster():Boolean{if(!master||readOnly)return false;seedMaster();save();return true}
@@ -402,7 +428,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun masterCompare(kind:Int):String{
         if(!master||readOnly||kind !in Catalog.fish.indices)return "Master Mode only"
         advance();for(p in displayPets()){p.active=false;p.nextGold=0}
-        for(r in Rarity.values()){val p=pets.firstOrNull{!it.dead&&it.kind==kind&&it.rarity==r} ?: createPet(kind,r,false);p.active=true;p.hunger=55f;p.health=100f;p.illness=null;p.treatmentHours=0f;p.sickSince=0L;p.emergencyUsed=false;p.nextGold=Treasury.firstDrop(System.currentTimeMillis(),p.id)}
+        for(r in Rarity.values()){val p=pets.firstOrNull{!it.dead&&it.kind==kind&&it.rarity==r} ?: createPet(kind,r,false);p.active=true;p.hunger=55f;p.health=100f;p.illness=null;p.treatmentHours=0f;p.sickSince=0L;p.emergencyUsed=false;p.immuneUntil=0L;p.nextGold=Treasury.firstDrop(System.currentTimeMillis(),p.id)}
         save();return "All five variants of ${Catalog.fish[kind].name} in tank"
     }
     fun masterClearTank(){if(!master||readOnly)return;advance();for(p in displayPets()){p.active=false;p.nextGold=0L};save()}
@@ -420,11 +446,16 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         for(p in activePets()){if(drops.size>=goldLimit())break;val made=now-p.id%500L;val d=GoldDrop(p.id,made,made+goldHours()*Treasury.HOUR,Treasury.amount(p),Treasury.slot(p.id,made),p.rarity);if(drops.none{it.key==d.key})drops.add(d)}
         save();return "Test gold drops added"
     }
-    fun masterHealth(healthy:Boolean){if(!master||readOnly)return;advance();quality=if(healthy)100f else 20f;activePets().forEach{it.health=if(healthy)100f else 35f;it.hunger=if(healthy)5f else 95f;it.happiness=if(healthy)100f else 20f;it.illness=if(healthy)null else Ecosystem.illnessFor(it,quality);it.sickSince=if(healthy)0L else System.currentTimeMillis();it.treatmentHours=0f;it.emergencyUsed=false};refreshProduction();save()}
+    fun masterLimitedMedicine():String{
+        if(!master||readOnly)return "Master Mode only"
+        for(illness in Illness.values())inventory[illness.medicine]=1
+        save();return "Test stock: one dose of each medicine"
+    }
+    fun masterHealth(healthy:Boolean){if(!master||readOnly)return;advance();quality=if(healthy)100f else 20f;activePets().forEach{it.health=if(healthy)100f else 35f;it.hunger=if(healthy)5f else 95f;it.happiness=if(healthy)100f else 20f;it.illness=if(healthy)null else Ecosystem.illnessFor(it,quality);it.sickSince=if(healthy)0L else System.currentTimeMillis();it.treatmentHours=0f;it.emergencyUsed=false;it.immuneUntil=0L};refreshProduction();save()}
     fun masterIllness(illness:Illness):String{
         if(!master||readOnly)return "Master Mode only"
         advance();val p=activePets().firstOrNull() ?: return "Add a fish first"
-        p.health=35f;p.happiness=30f;p.illness=illness;p.sickSince=System.currentTimeMillis();p.treatmentHours=0f;p.emergencyUsed=false;refreshProduction();save()
+        p.health=35f;p.happiness=30f;p.illness=illness;p.sickSince=System.currentTimeMillis();p.treatmentHours=0f;p.emergencyUsed=false;p.immuneUntil=0L;refreshProduction();save()
         return "${petName(p)} · ${illness.label}"
     }
     fun masterDeath():String{
@@ -436,7 +467,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun masterAdvance(hours:Int):String{
         if(!master||readOnly)return "Master Mode only"
         val now=System.currentTimeMillis();advance(now);val offset=hours.coerceIn(1,72)*Treasury.HOUR
-        simulatedAt=now-offset;for(p in activePets())p.nextGold=(p.nextGold-offset).coerceAtLeast(1L)
+        simulatedAt=now-offset;for(p in pets)if(p.immuneUntil>0L)p.immuneUntil=(p.immuneUntil-offset).coerceAtLeast(0L);for(p in activePets())p.nextGold=(p.nextGold-offset).coerceAtLeast(1L)
         val older=drops.map{it.copy(made=it.made-offset,expires=it.expires-offset)};drops.clear();drops.addAll(older)
         advance(now);save();return "Simulated $hours hours"
     }

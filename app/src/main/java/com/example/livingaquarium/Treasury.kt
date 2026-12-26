@@ -18,7 +18,7 @@ data class Pet(val id:Long,val kind:Int,val rarity:Rarity,val born:Long,var acti
                var hunger:Float=55f,var health:Float=100f,var happiness:Float=80f,var growth:Float=0f,
                var nextGold:Long=0L,var period:Long=0L,var nickname:String="",
                var illness:Illness?=null,var sickSince:Long=0L,var treatmentHours:Float=0f,
-               var emergencyUsed:Boolean=false,var deadAt:Long=0L) {
+               var emergencyUsed:Boolean=false,var deadAt:Long=0L,var immuneUntil:Long=0L) {
     val dead:Boolean get()=deadAt>0L
 }
 data class GoldDrop(val fishId:Long,val made:Long,val expires:Long,val amount:Int,val slot:Int,val rarity:Rarity) {

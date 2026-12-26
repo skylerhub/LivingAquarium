@@ -47,6 +47,10 @@ class Art(private val context:Context?=null) {
             "chest"->R.drawable.decor_chest
             "tunnel"->R.drawable.decor_tunnel
             "hammock"->R.drawable.decor_hammock
+            "ribbon"->R.drawable.decor_ribbon
+            "moss"->R.drawable.decor_moss
+            "seafan"->R.drawable.decor_seafan
+            "anemone"->R.drawable.decor_anemone
             else->return null
         }
         decorCache.get(res)?.let{return it}
@@ -58,11 +62,40 @@ class Art(private val context:Context?=null) {
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt(context)
     fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness)
-    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false){
+    private val sideMesh=FloatArray(2*7*9)
+    private val simpleMesh=FloatArray(2*3*5)
+    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false,mirror:Boolean=false,lit:Boolean=true){
         val sprite=decorImage(id)
-        if(sprite==null){detailed.objectArt(c,id,x,y,size,t,still);return}
+        if(sprite==null){
+            detailed.objectArt(c,id,x,y,size,t,still)
+            if(id=="lamp"&&!lit){
+                // Dim the individual lenses; the cached scene crossfades separately.
+                fill(0xcd263442.toInt())
+                for(i in 0..10){val xx=x+(-50f+i*10f)*size/100f;val radius=size*.015f
+                    c.drawRoundRect(xx,y-size*.01f,xx+size*.07f,y+size*.07f,radius,radius,p)
+                }
+            }
+            return
+        }
         val r=size*DecorHabitat.scale(id)*.5f
-        fill(Color.WHITE);c.drawBitmap(sprite,null,RectF(x-r,y-r,x+r,y+r),p)
+        fill(Color.WHITE)
+        if(SideDecor.isSide(id)){
+            val saved=c.save();c.translate(x,y);if(mirror)c.scale(-1f,1f)
+            if(t==0f)c.drawBitmap(sprite,null,RectF(-r,-r,r,r),p)
+            else {
+                val cols=if(still)2 else 6;val rows=if(still)4 else 8;val mesh=if(still)simpleMesh else sideMesh
+                var i=0
+                for(j in 0..rows)for(k in 0..cols){
+                    val u=k.toFloat()/cols;val v=j.toFloat()/rows
+                    val free=if(id=="moss")max(u,v) else max(u,1f-v)
+                    val swing=sin(t*.86f+u*2f+v*1.9f+x*.012f)*r*.065f*free*free
+                    mesh[i++]=-r+2*r*u+swing
+                    mesh[i++]=-r+2*r*v+cos(t*.65f+u*2f)*r*.025f*free*free
+                }
+                c.drawBitmapMesh(sprite,cols,rows,mesh,0,null,0,p)
+            }
+            c.restoreToCount(saved)
+        }else c.drawBitmap(sprite,null,RectF(x-r,y-r,x+r,y+r),p)
     }
     fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON,phase:Float=.7f,hidden:Boolean=false){
         gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p)

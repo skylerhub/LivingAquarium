@@ -22,11 +22,11 @@ object Catalog {
     val other=listOf(
         Item("food","Basic Flakes ×20","Food",1,30,"Common","Four flakes per serving."),
         Item("premium","Premium Pellets ×20","Food",9,80,"Rare","More XP and improved fullness."),
-        Item("med_parasite","Parasite Treatment","Medicine",1,80,"Common","Game treatment for White Spot. One 6-hour course."),
-        Item("med_fin","Fin Recovery","Medicine",1,120,"Common","Game treatment for Fin Rot. One 6-hour course."),
-        Item("med_gill","Gill Treatment","Medicine",1,100,"Common","Game treatment for Gill Stress. One 6-hour course."),
-        Item("med_recovery","Recovery Medicine","Medicine",1,150,"Common","Game treatment for Infection. One 6-hour course."),
-        Item("med_digestive","Digestive Treatment","Medicine",1,60,"Common","Game treatment for Digestive Disorder. One 6-hour course."),
+        Item("med_parasite","Parasite Treatment","Medicine",1,80,"Common","Game treatment for White Spot. One 3-minute course."),
+        Item("med_fin","Fin Recovery","Medicine",1,120,"Common","Game treatment for Fin Rot. One 3-minute course."),
+        Item("med_gill","Gill Treatment","Medicine",1,100,"Common","Game treatment for Gill Stress. One 3-minute course."),
+        Item("med_recovery","Recovery Medicine","Medicine",1,150,"Common","Game treatment for Infection. One 3-minute course."),
+        Item("med_digestive","Digestive Treatment","Medicine",1,60,"Common","Game treatment for Digestive Disorder. One 3-minute course."),
         Item("plant","Anubias","Decor",3,100,"Common","Realistic leaves; small fish swim among them."),
         Item("wood","Bonsai Driftwood","Decor",5,250,"Uncommon","Natural branches where seahorses can rest."),
         Item("cave","Stone Cave","Decor",7,150,"Common","A mossy shelter where small fish and shrimp rest."),
@@ -35,11 +35,15 @@ object Catalog {
         Item("chest","Sunken Treasure","Decor",30,1600,"Legendary","Extends gold lifetime to 48h; two chests to 72h."),
         Item("tunnel","Hollow Driftwood Tunnel","Decor",9,400,"Rare","Small fish explore the hollow log and emerge from the other side."),
         Item("hammock","Leaf Hammock","Decor",6,200,"Uncommon","A broad natural leaf for bettas and guppies to rest on."),
+        Item("ribbon","Ribbon Grass","Decor",3,150,"Common","Swaying ribbon leaves, anchored to either side."),
+        Item("moss","Hanging Moss","Decor",8,300,"Uncommon","A soft curtain of moss drifting in the current."),
+        Item("seafan","Sea Fan Coral","Decor",12,450,"Rare","Fine coral branches gently moving with the current."),
+        Item("anemone","Sea Anemone","Decor",20,900,"Epic","Pearlescent tendrils sway along the side of the tank."),
         Item("filter","Water Filter","Gear",5,300,"Uncommon","Passively improves water quality."),
-        Item("lamp","Moonlight Lamp","Gear",12,450,"Rare","Switches the tank to violet-blue light."),
-        Item("pump","Air Pump","Gear",18,600,"Epic","Extra bubbles and slower water decay."),
-        Item("auto","Auto Feeder","Gear",20,1500,"Epic","Feeds hungry fish every 35s while playing."),
-        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Automatically banks newly produced gold when enabled.")
+        Item("lamp","Moonlight Lamp","Gear",12,450,"Rare","Tap to switch the tank between daylight and violet-blue light."),
+        Item("pump","Air Pump","Gear",18,600,"Epic","Tap to toggle bubbles and slower water decay."),
+        Item("auto","Auto Feeder","Gear",20,1500,"Epic","Tap to dispense a serving. Optional automatic feeding every 35s."),
+        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Tap to suction existing gold. Optional automatic collection of new gold.")
     )
     const val DEFAULT_BACKGROUND="bg_classic"
     val backgrounds=listOf(

@@ -13,7 +13,7 @@ object DecorGeometry {
         fun overlaps(other:Box,gap:Float=GAP)=
             left<other.right+gap&&right+gap>other.left&&top<other.bottom+gap&&bottom+gap>other.top
     }
-    fun size(id:String)=if(Catalog.get(id)?.group=="Gear").145f else .235f
+    fun size(id:String)=if(SideDecor.isSide(id))SideDecor.SIZE else if(Catalog.get(id)?.group=="Gear").145f else .235f
     private fun imageBox(id:String):Box=when(id){
         "plant"->Box(-.46f,-.47f,.49f,.48f)
         "wood"->Box(-.48f,-.49f,.49f,.48f)
@@ -27,7 +27,7 @@ object DecorGeometry {
     }
     fun offsets(id:String):Box{
         if(DecorHabitat.sprite(id)){
-            val b=imageBox(id);val s=size(id)*DecorHabitat.scale(id)
+            val b=if(SideDecor.isSide(id))Box(-.55f,-.53f,.55f,.53f) else imageBox(id);val s=size(id)*DecorHabitat.scale(id)
             return Box(b.left*s,b.top*s,b.right*s,b.bottom*s)
         }
         // Equipment's procedural art is drawn in 100-unit coordinates.
@@ -61,7 +61,7 @@ object DecorGeometry {
         val left=max(edge,-b.left+.004f);val right=min(1f-edge,1f-b.right-.004f)
         val a=aspect.coerceAtLeast(.5f)
         val top=max(.09f,(-b.top+.004f)/a);val bottom=min(.93f,1f-(b.bottom+.004f)/a)
-        return Placement(id,x.coerceIn(left,right.coerceAtLeast(left)),y.coerceIn(top,bottom.coerceAtLeast(top)))
+        return Placement(id,if(SideDecor.isSide(id))SideDecor.anchor(x) else x.coerceIn(left,right.coerceAtLeast(left)),y.coerceIn(top,bottom.coerceAtLeast(top)))
     }
     fun findGearSpot(preferred:Placement,others:List<Placement>,aspect:Float,wallAspect:Float):Placement?{
         val first=clamp(preferred.id,preferred.x,preferred.y,aspect)

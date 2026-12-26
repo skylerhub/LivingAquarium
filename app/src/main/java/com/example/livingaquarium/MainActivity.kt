@@ -31,6 +31,7 @@ class MainActivity:Activity(){
     private lateinit var tank:AquariumView
     private lateinit var header:TextView
     private lateinit var balance:TextView
+    private lateinit var notificationButton:TextView
     private lateinit var progress:ProgressBar
     private lateinit var info:TextView
     private lateinit var tankHint:TextView
@@ -117,8 +118,10 @@ class MainActivity:Activity(){
         val top=vertical(12).apply{background=bg(panel,23,0xff427181.toInt())}
         val line=horizontal();val title=vertical();title.addView(text("LIVING AQUARIUM",13f,mint,true));header=text("Level 1",22f,white,true);title.addView(header);line.addView(title,LinearLayout.LayoutParams(0,-2,1f))
         balance=text("",15f,gold,true).apply{gravity=Gravity.END};line.addView(balance)
+        notificationButton=action("!"){showNotificationCenter()}.apply{textSize=14f;contentDescription="Aquarium notifications";setPadding(0,0,0,0)}
+        line.addView(notificationButton,LinearLayout.LayoutParams(dp(34),dp(34)).apply{leftMargin=dp(6)})
         val gearButton=action("⚙"){settings()}.apply{textSize=23f;contentDescription="Settings";setPadding(0,0,0,0)}
-        line.addView(gearButton,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(10)})
+        line.addView(gearButton,LinearLayout.LayoutParams(dp(40),dp(40)).apply{leftMargin=dp(5)})
         top.addView(line);top.addView(gap(7));progress=bar();top.addView(progress,LinearLayout.LayoutParams(-1,dp(8)));top.addView(gap(7));info=text("",12f,muted);top.addView(info);root.addView(top,LinearLayout.LayoutParams(-1,-2).apply{setMargins(dp(8),dp(6),dp(8),dp(5))})
         masterQuick=action("MASTER MODE · Open test controls",true){if(game.master)show("Master")}
         masterQuick.visibility=View.GONE;root.addView(masterQuick)
@@ -149,6 +152,7 @@ class MainActivity:Activity(){
         tank.modeChanged={updateMode()}
         tank.inspect={id->sound();inspectPet(id)}
         tank.sound={cue->sound(cue)}
+        tank.gearSettings={id->gearControls(id)}
         audio.volumes(game.musicVolume,game.effectsVolume)
         setContentView(root);root.requestApplyInsets();show("Tank");updateMode()
         if(intent?.action==HealthAlerts.OPEN_CARE)openHealthIntent(intent) else if(!game.master){if(game.tutorialStep==-1)game.startTutorial();if(game.tutorialStep in 0..9)openGuideStep()};renderGuide();HealthAlerts.ensureScheduled(this)
@@ -163,6 +167,69 @@ class MainActivity:Activity(){
         else "${game.xp}/${progress.max} XP  ·  ${game.feeds+game.premium} food  ·  Water ${game.quality.toInt()}%"
         val sick=game.sickPets().size;if(sick>0)info.append("  ·  $sick sick")
         val lost=game.deceasedPets().count{it.active};if(lost>0)info.append("  ·  $lost deceased")
+        val count=notices().size
+        val label=if(count==0)"!" else "!$count"
+        if(notificationButton.text.toString()!=label){
+            notificationButton.text=label;notificationButton.background=glassButton(if(count>0)0xffb47545.toInt() else 0xff276677.toInt(),34)
+        }
+        notificationButton.contentDescription="$count aquarium notifications"
+    }
+    private data class Notice(val title:String,val detail:String,val button:String,val color:Int,val run:()->Unit)
+    private fun notices():List<Notice>{
+        val list=mutableListOf<Notice>()
+        val sick=game.sickPets()
+        val untreated=sick.count{it.treatmentHours<=0f}
+        if(untreated>0){
+            val eligible=game.treatmentPlan().ids.size
+            list.add(Notice("$untreated fish need medicine","$eligible can be treated with your inventory","Open Care",0xffffb1a0.toInt()){show("Care")})
+        }
+        val treating=sick.count{it.treatmentHours>0f}
+        if(treating>0)list.add(Notice("$treating fish recovering","Treatment continues while away","View recovery",mint){show("Care")})
+        val weak=game.needsCare().count{it.illness==null}
+        if(weak>0)list.add(Notice("$weak fish need attention","Check health, food and water","Open Care",0xffffb1a0.toInt()){show("Care")})
+        if(game.quality<60f)list.add(Notice("Water needs cleaning","${game.quality.toInt()}% clean","Clean tank",mint){toast(game.clean());tank.sync();if(page=="Care")show("Care",true)})
+        val hungry=game.activePets().count{it.hunger>75f}
+        if(hungry>0)list.add(Notice("$hungry hungry fish","Feed them when convenient","Open tank",mint){show("Tank")})
+        val dead=game.deceasedPets().count{it.active}
+        if(dead>0)list.add(Notice("$dead fish passed away","Visit the aquarium memorial","Open Care",muted){show("Care")})
+        val rewards=game.awards().count{it.id !in game.claimed&&it.progress>=it.target}
+        if(rewards>0)list.add(Notice("$rewards achievement rewards","Your achievements are ready to claim","View awards",gold){show("Awards")})
+        if(game.canDaily())list.add(Notice("Daily gift available","+100 gold and 20 food","Claim gift",gold){toast(game.daily());headerUpdate();if(page=="Care")show("Care",true)})
+        val unlocked=game.unseenUnlocks()
+        if(unlocked.isNotEmpty())list.add(Notice("${unlocked.size} new unlocks",unlocked.take(4).joinToString(" · "){it.name},"Visit shop",gold){shopCategory=unlocked.first().group;show("Shop")})
+        return list
+    }
+    private fun showNotificationCenter(){
+        game.advance();game.save();headerUpdate()
+        val popup=PopupWindow(this)
+        val box=vertical(13).apply{background=bg(panel,22,0xff6b9aab.toInt())}
+        box.addView(text("Aquarium notifications",18f,white,true));box.addView(gap(9))
+        val scroller=ScrollView(this);val rows=vertical()
+        val list=notices()
+        if(list.isEmpty())rows.addView(text("You're all caught up. Enjoy your aquarium.",14f,mint))
+        for(n in list){
+            val row=vertical(10).apply{background=bg(tile,16)}
+            row.addView(text(n.title,15f,n.color,true));row.addView(gap(4));row.addView(text(n.detail,12f,muted));row.addView(gap(5))
+            row.addView(action(n.button){popup.dismiss();n.run();headerUpdate()});rows.addView(row);rows.addView(gap(6))
+        }
+        scroller.addView(rows);box.addView(scroller,LinearLayout.LayoutParams(-1,if(list.size>=3)dp(320) else -2))
+        popup.contentView=box;popup.width=minOf(dp(340),resources.displayMetrics.widthPixels-dp(24));popup.height=-2
+        popup.isFocusable=true;popup.isOutsideTouchable=true;popup.setBackgroundDrawable(bg(panel,22));popup.elevation=dp(8).toFloat()
+        popup.showAsDropDown(notificationButton,0,dp(6),Gravity.END)
+    }
+    private fun gearControls(id:String){
+        if(id !in game.gear)return
+        val item=Catalog.get(id) ?: return
+        val labels=mutableListOf(when(id){"lamp"->if(game.lampOn)"Switch to daylight" else "Switch to moonlight";"pump"->if(game.pumpOn)"Turn off air pump" else "Turn on air pump";"collector"->"Collect all gold now";"auto"->"Dispense one serving";else->"Check filter status"})
+        val actions=mutableListOf<()->Unit>({tank.gearAction(id)})
+        labels.add("Move equipment");actions.add{show("Tank");tank.selectGear(id)}
+        labels.add(if(game.gearVisibleOnWallpaper(id))"Hide in wallpaper" else "Show in wallpaper");actions.add{game.setWallpaperGearVisible(id,!game.gearVisibleOnWallpaper(id));toast("Wallpaper preference saved")}
+        if(id=="auto"||id=="collector"){
+            val enabled=if(id=="auto")game.autoOn else game.collectorOn
+            labels.add(if(enabled)"Disable automatic operation" else "Enable automatic operation")
+            actions.add{game.advance();if(id=="auto")game.autoOn=!enabled else game.collectorOn=!enabled;game.save();toast(if(enabled)"Automatic operation off" else "Automatic operation on")}
+        }
+        AlertDialog.Builder(this).setTitle(item.name).setItems(labels.toTypedArray()){_,i->sound();actions[i]();headerUpdate()}.setNegativeButton("Close",null).show()
     }
     private fun updateMode(){
         val editing=tank.decorateMode;val inspecting=tank.inspectMode
@@ -184,7 +251,7 @@ class MainActivity:Activity(){
             editing&&tank.selectedName!=null->"${tank.selectedName} · Drag · green = fits"
             editing->"Select and drag your decor or gear"
             inspecting->"Tap a fish to inspect · Feeding paused"
-            else->"Tap gold to collect · Tap water to feed"
+            else->"Tap gold or gear · Tap water to feed"
         }
     }
     private fun toast(t:String){Toast.makeText(this,t,Toast.LENGTH_SHORT).show()}
@@ -193,6 +260,7 @@ class MainActivity:Activity(){
         game.advance();game.save()
         val oldScroll=if(preserve)menuScroll?.scrollY ?: 0 else 0
         page=next
+        if(next=="Shop")game.acknowledgeUnlocks()
         menu?.let{body.removeView(it)};menu=null;menuScroll=null
         tank.running=next=="Tank";tankPanel.visibility=if(next=="Tank")View.VISIBLE else View.GONE
         if(next!="Tank"){
@@ -308,7 +376,8 @@ class MainActivity:Activity(){
                         card.addView(action(if(game.gearVisibleOnWallpaper(item.id))"Hide in wallpaper" else "Show in wallpaper"){game.setWallpaperGearVisible(item.id,!game.gearVisibleOnWallpaper(item.id));show("Items",true)})
                         card.addView(gap(5));when(item.id){
                         "lamp"->card.addView(action(if(game.lampOn)"Turn off" else "Turn on"){game.lampOn=!game.lampOn;game.save();show("Items",true)})
-                        "auto"->card.addView(action(if(game.autoOn)"Disable" else "Enable"){game.autoOn=!game.autoOn;game.save();show("Items",true)})
+                        "pump"->card.addView(action(if(game.pumpOn)"Turn off" else "Turn on"){game.advance();game.pumpOn=!game.pumpOn;game.save();show("Items",true)})
+                        "auto"->card.addView(action(if(game.autoOn)"Disable auto" else "Enable auto"){game.autoOn=!game.autoOn;game.save();show("Items",true)})
                         "collector"->card.addView(action(if(game.collectorOn)"Disable" else "Enable"){game.advance();game.collectorOn=!game.collectorOn;game.save();show("Items",true)})
                     }}
                 }
@@ -452,6 +521,7 @@ class MainActivity:Activity(){
         game.advance();val pet=game.pet(id) ?: return;val item=Catalog.fish[pet.kind]
         tank.running=false;val content=vertical(14)
         var opened:AlertDialog?=null
+        var timerLabel:TextView?=null
         content.addView(Picture(item.id,pet.rarity).apply{background=bg(panel,18);clipToOutline=true},LinearLayout.LayoutParams(-1,dp(145)))
         content.addView(gap(8));content.addView(text("${pet.rarity.label}  ·  Fish #${pet.id}  ·  ${if(pet.dead)"Deceased" else if(pet.active)"In tank" else "Stored"}",16f,pet.rarity.tint,true))
         val age=(System.currentTimeMillis()-pet.born).coerceAtLeast(0L)/Treasury.HOUR
@@ -471,16 +541,19 @@ class MainActivity:Activity(){
                 val warning=vertical(12).apply{background=bg(0xff443a40.toInt(),18,0xffce8279.toInt())}
                 warning.addView(text(illness.label,19f,0xffffb1a0.toInt(),true));warning.addView(gap(5));warning.addView(text(illness.symptom,13f,white))
                 if(pet.treatmentHours>0f){
-                    warning.addView(gap(6));warning.addView(text("Treatment: ${String.format(java.util.Locale.US,"%.1f",pet.treatmentHours)}h remaining",14f,mint,true))
-                    warning.addView(text(if(pet.active&&game.quality<60f)"Paused: clean the water to resume." else if(pet.active&&pet.hunger>85f)"Paused: feed the fish to resume." else "Recovery in progress · maintain clean water and feeding.",12f,muted))
+                    warning.addView(gap(6))
+                    val countdown=text("Treatment: ${Ecosystem.remaining(pet)} remaining",14f,mint,true);timerLabel=countdown;warning.addView(countdown)
+                    warning.addView(text("Recovery continues even when the app is closed. Keep water clean and feed when needed.",12f,muted))
                 }else{
                     warning.addView(gap(6));warning.addView(text("Required: ${med.name} · ${game.count(med.id)} in inventory",14f,white,true))
-                    if(game.master||game.count(med.id)>0)warning.addView(action("Administer treatment",true){opened?.dismiss();toast(game.treat(id));tank.sync();inspectPet(id)})
+                    if(game.count(med.id)>0)warning.addView(action("Administer treatment",true){opened?.dismiss();toast(game.treat(id));tank.sync();inspectPet(id)})
                     else if(game.canEmergencyTreat(pet))warning.addView(action("Emergency treatment · free",true){opened?.dismiss();toast(game.treat(id,true));tank.sync();inspectPet(id)})
                     else warning.addView(action("Buy medicine · ${med.price} gold",true){opened?.dismiss();shopCategory="Medicine";show("Shop")})
-                    warning.addView(gap(5));warning.addView(text("Untreated illness can become fatal. Course takes six hours in clean water.",12f,muted))
+                    warning.addView(gap(5));warning.addView(text("Untreated illness can become fatal. One dose cures the illness in three minutes.",12f,muted))
                 }
                 content.addView(warning)
+            }else if(pet.immuneUntil>System.currentTimeMillis()){
+                content.addView(text("Recovered · Protected from new illness for up to 60 minutes",13f,mint,true))
             }
         }
         val scroll=ScrollView(this);scroll.addView(content)
@@ -494,6 +567,16 @@ class MainActivity:Activity(){
         val dialog=builder.create();opened=dialog
         dialog.setOnDismissListener{tank.running=page=="Tank";tank.sync()}
         dialog.show()
+        timerLabel?.let{label->
+            val tick=object:Runnable{override fun run(){
+                if(!dialog.isShowing||isFinishing)return
+                game.advance();game.save();headerUpdate()
+                val latest=game.pet(id) ?: return
+                if(latest.treatmentHours<=0f){dialog.dismiss();if(page=="Care")show("Care",true);inspectPet(id);return}
+                label.text="Treatment: ${Ecosystem.remaining(latest)} remaining";label.postDelayed(this,1000L)
+            }}
+            label.postDelayed(tick,1000L)
+        }
     }
     private fun renamePet(id:Long){
         val pet=game.pet(id) ?: return
@@ -505,6 +588,18 @@ class MainActivity:Activity(){
         box.addView(Ring(value,if(title=="Average hunger")gold else mint),LinearLayout.LayoutParams(dp(62),dp(62)).apply{rightMargin=dp(13)})
         val words=vertical();words.addView(text(title,16f,white,true));words.addView(gap(5));words.addView(text(desc,12f,muted));box.addView(words,LinearLayout.LayoutParams(0,-2,1f));p.addView(box);p.addView(gap(10))
     }
+    private fun bulkTreatment(){
+        game.advance();val plan=game.treatmentPlan()
+        if(plan.rows.isEmpty()){toast("No untreated illness");return}
+        val details=plan.rows.joinToString("\n"){row->
+            "${row.illness.label}: ${row.ids.size}/${row.needed} treatable · ${row.stock} in stock"
+        }
+        val message="$details\n\n${plan.ids.size} fish will receive treatment. ${plan.missing} need additional medicine. One matching dose per fish, lowest health first. No purchase or gold charge."
+        val builder=AlertDialog.Builder(this).setTitle("Treat all with available medicine").setMessage(message).setNegativeButton("Cancel",null)
+        if(plan.ids.isNotEmpty())builder.setPositiveButton("Treat ${plan.ids.size} fish"){_,_->toast(game.treatAll(plan.ids.toSet()));tank.sync();show("Care",true)}
+        else builder.setPositiveButton("Medicine shop"){_,_->shopCategory="Medicine";show("Shop")}
+        builder.show()
+    }
     private fun care(p:LinearLayout){heading(p,"Tank care","Healthy water and timely feeding keep your fish active.")
         meter(p,"Water quality",game.quality.toInt(),"${Ecosystem.waterStatus(game.quality)} · Waste lowers cleanliness. Clean water supports recovery.")
         meter(p,"Average hunger",game.hunger.toInt(),"Higher means hungrier. Fish feed when they detect food.")
@@ -512,12 +607,29 @@ class MainActivity:Activity(){
         if(watch.isNotEmpty()){
             val clinic=vertical(12).apply{background=bg(panel,22,0xffac7972.toInt())}
             clinic.addView(text("Health watch · ${watch.size} fish",18f,0xffffbaaa.toInt(),true));clinic.addView(gap(7))
+            val plan=game.treatmentPlan()
+            if(plan.rows.isNotEmpty()){
+                clinic.addView(text("${plan.ids.size} treatable now · ${plan.missing} missing medicine",13f,mint,true));clinic.addView(gap(5))
+                clinic.addView(action("Treat All · ${plan.ids.size} available",true){bulkTreatment()});clinic.addView(gap(9))
+            }
+            val timers=mutableListOf<Pair<Long,TextView>>()
             for(pet in watch.take(20)){
                 clinic.addView(text("${game.petName(pet)} #${pet.id} · ${pet.health.toInt()}% · ${Ecosystem.healthStatus(pet)}${pet.illness?.let{" · "+it.label} ?: ""}",13f,white))
+                if(pet.treatmentHours>0f){val label=text("Recovery · ${Ecosystem.remaining(pet)}",13f,mint,true);clinic.addView(label);timers.add(pet.id to label)}
                 clinic.addView(action("Inspect & treat",true){inspectPet(pet.id)});clinic.addView(gap(6))
             }
             if(watch.size>20)clinic.addView(action("See all fish needing care"){invCategory="Fish";filterMode=3;show("Items")})
             p.addView(clinic);p.addView(gap(10))
+            if(game.sickPets().any{it.treatmentHours>0f}){
+                val initial=game.sickPets().count{it.treatmentHours>0f}
+                clinic.postDelayed(object:Runnable{override fun run(){
+                    if(!clinic.isAttachedToWindow||page!="Care"||isFinishing)return
+                    game.advance();game.save();headerUpdate()
+                    if(game.sickPets().count{it.treatmentHours>0f}!=initial){show("Care",true);return}
+                    for((id,label) in timers)game.pet(id)?.let{label.text="Recovery · ${Ecosystem.remaining(it)}"}
+                    clinic.postDelayed(this,1000L)
+                }},1000L)
+            }
         }
         p.addView(action("Medicine shop"){shopCategory="Medicine";show("Shop")});p.addView(gap(8))
         p.addView(action("Medicine inventory"){invCategory="Medicine";show("Items")});p.addView(gap(8))
@@ -571,6 +683,8 @@ class MainActivity:Activity(){
         button("Open complete collection book"){show("Book")}
         p.addView(gap(6));p.addView(text("Items and equipment",17f,white,true));p.addView(gap(7))
         button("Test all decorations"){invCategory="Decor";show("Items")}
+        button("Test tunnel passage",true){show("Tank");tank.post{toast(tank.testHabitat("tunnel"))}}
+        button("Test cave shelter"){show("Tank");tank.post{toast(tank.testHabitat("cave"))}}
         button("Move equipment"){invCategory="Gear";show("Items")}
         button("Install / uninstall test equipment"){masterGearPicker()}
         button("Select any background"){invCategory="Backgrounds";show("Items")}
@@ -579,6 +693,7 @@ class MainActivity:Activity(){
         button("Generate gold piles now"){toast(game.masterGold());show("Tank")}
         button("Make fish healthy & full"){game.masterHealth(true);show("Tank")}
         button("Make fish hungry & water dirty"){game.masterHealth(false);show("Tank")}
+        button("Set limited medicine stock"){toast(game.masterLimitedMedicine());show("Care")}
         button("Test illness on first fish"){val illnesses=Illness.values();AlertDialog.Builder(this).setTitle("Choose game illness").setItems(illnesses.map{it.label}.toTypedArray()){_,i->toast(game.masterIllness(illnesses[i]));tank.sync();show("Tank")}.show()}
         button("Test fish death"){AlertDialog.Builder(this).setTitle("Test mortality?").setMessage("Only the first fish in your private Master aquarium will die.").setNegativeButton("Cancel",null).setPositiveButton("Test"){_,_->toast(game.masterDeath());tank.sync();show("Tank")}.show()}
         button("Send test health notification"){if(HealthAlerts.ready(this)){toast(if(HealthAlerts.test(this))"Test notification sent" else "Notifications unavailable")}else toast("Enable health alerts in Settings first")}
@@ -630,7 +745,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · The Living Ecosystem",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Care & Habitat Polish",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))

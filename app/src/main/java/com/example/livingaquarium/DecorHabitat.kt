@@ -8,11 +8,12 @@ object DecorHabitat {
     data class Point(val x:Float,val y:Float)
     data class Route(val behavior:Behavior,val points:List<Point>,val restIndex:Int=-1,val seconds:Float=0f)
     fun scale(id:String)=when(id){
+        in SideDecor.ids->1f
         "ruins","tunnel","cave"->1.48f
         "wood","hammock"->1.32f
         else->1.15f
     }
-    fun sprite(id:String)=when(id){"plant","wood","cave","coral","ruins","chest","tunnel","hammock"->true;else->false}
+    fun sprite(id:String)=when(id){in SideDecor.ids->true;"plant","wood","cave","coral","ruins","chest","tunnel","hammock"->true;else->false}
     fun route(id:String,kind:Int,fromLeft:Boolean,size:Float=0f):Route? {
         val dir=if(fromLeft)1f else -1f
         fun p(x:Float,y:Float)=Point(x,y)
@@ -23,11 +24,12 @@ object DecorHabitat {
                 Route(Behavior.PASS,listOf(p(-dir*.53f,.43f),p(0f,.32f),p(0f,.03f),p(0f,-.36f),p(dir*.48f,-.58f))) else null
             // Two different mouths, not a straight horizontal path. Left opening
             // center is ~90,268; right opening is ~371,250 in the 448px sprite.
-            "tunnel"->if(kind in listOf(0,1)&&size<=.18f){
+            "tunnel"->if(kind in listOf(0,1,5)&&size<=.18f){
                 val left=p(-.29f,.10f);val right=p(.33f,.06f)
                 val points=listOf(p(-.64f,.27f),left,p(.03f,.08f),right,p(.65f,.24f))
                 Route(Behavior.TUNNEL,if(fromLeft)points else points.reversed())
             }else null
+            in SideDecor.ids->if(kind in 0..1)Route(Behavior.PERCH,listOf(p(dir*.62f,-.12f),p(dir*.25f,-.10f),p(dir*.62f,-.12f)),1,4f)else null
             "plant","coral"->if(kind in 0..1)foliage() else null
             "cave"->if(kind in listOf(0,1,5,7)&&size<=.21f){
                 val approach=p(-dir*.52f,.34f);val mouth=p(.025f,.16f)
