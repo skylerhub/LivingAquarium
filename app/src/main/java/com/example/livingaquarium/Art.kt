@@ -8,21 +8,62 @@ import kotlin.random.Random
 /** Original procedural illustrations. The same artwork is used in-game and in the catalog. */
 class Art(private val context:Context?=null) {
     companion object {
-        private var classic:Bitmap?=null
+        // Shared across the game, catalog previews and wallpaper: bounded bitmap memory.
+        private class DecorCache : android.util.LruCache<Int,Bitmap>(8*1024*1024) {
+            override fun sizeOf(key:Int,value:Bitmap)=value.byteCount
+        }
+        private val decorCache=DecorCache()
+        private var lastBackgroundRes=0
+        private var lastBackground:Bitmap?=null
     }
-    private fun classicImage():Bitmap?{
-        classic?.let{return it}
+    private fun backgroundRes(id:String)=when(id){
+        "bg_classic"->R.drawable.classic_aquascape
+        "bg_amazon"->R.drawable.bg_amazon
+        "bg_reef"->R.drawable.bg_reef
+        "bg_lagoon"->R.drawable.bg_lagoon
+        "bg_cave"->R.drawable.bg_cave
+        "bg_temple"->R.drawable.bg_temple
+        "bg_abyss"->R.drawable.bg_abyss
+        "bg_gold"->R.drawable.bg_gold
+        else->0
+    }
+    private fun backgroundImage(id:String):Bitmap?{
         val ctx=context ?: return null
-        return try{BitmapFactory.decodeResource(ctx.resources,R.drawable.classic_aquascape).also{classic=it}}catch(_:Exception){null}
+        val res=backgroundRes(id);if(res==0)return null
+        if(res==lastBackgroundRes)lastBackground?.let{return it}
+        val b=try{BitmapFactory.decodeResource(ctx.resources,res,BitmapFactory.Options().apply{inScaled=false;inPreferredConfig=Bitmap.Config.ARGB_8888})}catch(_:Exception){null}
+        if(b!=null){lastBackgroundRes=res;lastBackground=b}
+        return b
     }
-    fun hasClassicArtwork()=classicImage()!=null
+    fun hasClassicArtwork()=backgroundRes(Catalog.DEFAULT_BACKGROUND)!=0&&context!=null
+    private fun decorImage(id:String):Bitmap?{
+        val ctx=context ?: return null
+        val res=when(id){
+            "plant"->R.drawable.decor_plant
+            "wood"->R.drawable.decor_wood
+            "cave"->R.drawable.decor_cave
+            "coral"->R.drawable.decor_coral
+            "ruins"->R.drawable.decor_ruins
+            "chest"->R.drawable.decor_chest
+            "tunnel"->R.drawable.decor_tunnel
+            "hammock"->R.drawable.decor_hammock
+            else->return null
+        }
+        decorCache.get(res)?.let{return it}
+        return try{BitmapFactory.decodeResource(ctx.resources,res,BitmapFactory.Options().apply{inScaled=false})?.also{decorCache.put(res,it)}}catch(_:Exception){null}
+    }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private fun fill(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
     private fun gradient(x1:Float,y1:Float,x2:Float,y2:Float,colors:IntArray){fill(colors[0]);p.shader=LinearGradient(x1,y1,x2,y2,colors,null,Shader.TileMode.CLAMP)}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt()
     fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper)
-    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false)=detailed.objectArt(c,id,x,y,size,t,still)
+    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false){
+        val sprite=decorImage(id)
+        if(sprite==null){detailed.objectArt(c,id,x,y,size,t,still);return}
+        val r=size*DecorHabitat.scale(id)*.5f
+        fill(Color.WHITE);c.drawBitmap(sprite,null,RectF(x-r,y-r,x+r,y+r),p)
+    }
     fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON,phase:Float=.7f,hidden:Boolean=false){
         gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p)
         val k=id.toIntOrNull()
@@ -30,13 +71,13 @@ class Art(private val context:Context?=null) {
             val layer=if(hidden){val mask=Paint(Paint.ANTI_ALIAS_FLAG);mask.colorFilter=PorterDuffColorFilter(0xff081e2f.toInt(),PorterDuff.Mode.SRC_IN);c.saveLayer(0f,0f,w,h,mask)}else -1
             fish(c,k,w*.56f,h*.52f,min(w*.60f,h*(if(k==8).64f else .72f)),phase,rarity=rarity,effects=!hidden)
             if(layer>=0)c.restoreToCount(layer)
-        }else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))
+        }else decor(c,id,w*.5f,h*.55f,min(w*.63f,h*.66f))
     }
     fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String,lights:Boolean=true):Bitmap {
-        return if(id==Catalog.DEFAULT_BACKGROUND){
-            val source=classicImage()
-            if(source==null)background(w,h,night,wallpaper,lights) else illustratedClassic(source,w,h,night,wallpaper,lights)
-        } else SceneArt().render(w,h,id,night,wallpaper,lights)
+        val source=backgroundImage(id)
+        return if(source!=null)illustratedScene(source,w,h,night,wallpaper,lights)
+        else if(id==Catalog.DEFAULT_BACKGROUND)background(w,h,night,wallpaper,lights)
+        else SceneArt().render(w,h,id,night,wallpaper,lights)
     }
     fun scenePreview(w:Int,h:Int,id:String):Bitmap{
         val b=sceneBitmap(w,h,false,false,id)
@@ -47,7 +88,7 @@ class Art(private val context:Context?=null) {
         }
         return b
     }
-    private fun illustratedClassic(source:Bitmap,w:Int,h:Int,night:Boolean,wallpaper:Boolean,lights:Boolean):Bitmap{
+    private fun illustratedScene(source:Bitmap,w:Int,h:Int,night:Boolean,wallpaper:Boolean,lights:Boolean):Bitmap{
         val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);val c=Canvas(out);val wf=w.toFloat();val hf=h.toFloat()
         // Keep the substrate above Android's launcher dock without distorting the whole image.
         val split=(source.height*.82f).toInt()

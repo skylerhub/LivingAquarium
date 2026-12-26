@@ -1,4 +1,30 @@
+// ROOT build.gradle — upload at the repository root, not inside app/.
 plugins {
     id 'com.android.application' version '8.7.3' apply false
     id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+}
+
+// Fail early if a browser upload flattened the files or left an old app in place.
+def mainSource = file('app/src/main/java/com/example/livingaquarium/MainActivity.kt')
+def stateSource = file('app/src/main/java/com/example/livingaquarium/GameState.kt')
+def appGradle = file('app/build.gradle')
+if (!mainSource.isFile() || !stateSource.isFile() || !appGradle.isFile() ||
+        !mainSource.getText('UTF-8').contains('private fun masterPanel(') ||
+        !stateSource.getText('UTF-8').contains('fun masterCompare(') ||
+        !stateSource.getText('UTF-8').contains('hiddenWallpaperGear') ||
+        !file('app/src/main/java/com/example/livingaquarium/GameAudio.kt').isFile() ||
+        !file('app/src/main/res/raw/aquarium_music.ogg').isFile() ||
+        !file('app/src/main/res/raw/aquarium_tap.ogg').isFile() ||
+        !file('app/src/main/res/raw/aquarium_feed.ogg').isFile() ||
+        !file('app/src/main/res/raw/aquarium_reward.ogg').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/classic_aquascape.jpg').isFile() ||
+        !file('app/src/main/java/com/example/livingaquarium/DecorHabitat.kt').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/bg_gold.jpg').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/decor_hammock.png').isFile() ||
+        !appGradle.getText('UTF-8').contains('buildFeatures { buildConfig true }')) {
+    throw new GradleException('Living Aquarium v1.8 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
+}
+def buildCode = appGradle.getText('UTF-8') =~ /versionCode\s+(\d+)/
+if (!buildCode.find() || buildCode.group(1).toInteger() < 10) {
+    throw new GradleException('Old application module: upload app/build.gradle from the 1.8 project (versionCode 10 or later).')
 }

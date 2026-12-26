@@ -58,7 +58,7 @@ class MainActivity:Activity(){
         "In Items, tap Inspect to see rarity, health and gold production. Rare designs are visibly different.",
         "In Items > Fish, tap Add to tank on a stored fish. Store returns it to your collection.",
         "Tap a highlighted fish to inspect its health. Press Done to resume feeding.",
-        "Items > Decor lets you place owned items. Level 3 unlocks the first decoration. Drag owned items in Decorate mode.",
+        "Items > Decor lets you place owned items. Level 3 unlocks the first decoration. Drag owned items in Decorate mode. Fish explore caves, tunnels and resting leaves on their own.",
         "Check water quality and tap Clean tank when needed. Claim your daily gift here.",
         "Tap Wallpaper and choose Set wallpaper in Android's preview. Your aquarium stays alive on your home screen."
     )
@@ -626,7 +626,7 @@ class MainActivity:Activity(){
                 AlertDialog.Builder(this).setTitle("Enter Master Mode?").setMessage("Opens a separate private test aquarium with level 50, unlimited supplies and every item. Normal progress stays safe. Wallpaper follows the active profile.").setNegativeButton("Cancel",null).setPositiveButton("Enter"){_,_->switchToMaster(true)}.show()
             }
         }
-        p.addView(text("Living Aquarium · v1.7",12f,muted).apply{gravity=Gravity.CENTER});p.addView(gap(12))
+        p.addView(text("Living Aquarium · v1.8",12f,muted).apply{gravity=Gravity.CENTER});p.addView(gap(12))
     }
     private inner class Ring(val value:Int,val tint:Int):View(this@MainActivity){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)

@@ -118,7 +118,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",17).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",18).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
@@ -180,6 +180,8 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         }
         for(k in inv.keys())if(Catalog.get(k)?.group!="Fish"&&Catalog.get(k)!=null)inventory[k]=inv.optInt(k).coerceIn(0,999)
         val p=o.optJSONArray("placements") ?: JSONArray();for(i in 0 until min(p.length(),12)){val j=p.optJSONObject(i) ?: continue;val id=j.optString("id");if(Catalog.get(id)?.group=="Decor")placements.add(readPlacement(j,id,false))}
+        // Give existing private test profiles immediate access to newly introduced decorations.
+        if(master){for(id in listOf("tunnel","hammock"))if(!inventory.containsKey(id))inventory[id]=999}
         val equipment=o.optJSONArray("gearPositions") ?: JSONArray()
         for(i in 0 until min(equipment.length(),10)){val j=equipment.optJSONObject(i) ?: continue;val id=j.optString("id");if(id in gear)gearPositions[id]=readPlacement(j,id,true)}
         ensureGearPositions()
