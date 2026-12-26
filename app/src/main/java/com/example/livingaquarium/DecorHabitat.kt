@@ -39,5 +39,12 @@ object DecorHabitat {
             else->null
         }
     }
+    // Interior mouth polygons measured directly from the cave and log sprites.
+    // Pixel coordinates (448x448) avoid drawing through rock or bark at the rim.
+    private fun polygon(vararg coords:Int)=coords.toList().chunked(2).map{Point(it[0]/448f-.5f,it[1]/448f-.5f)}
+    private val caveMouth=polygon(151,321,161,286,186,257,205,225,232,202,264,208,291,222,306,253,316,293,322,330,298,348,279,363,202,360,171,345)
+    private val leftMouth=polygon(45,267,54,231,76,218,100,213,120,232,139,258,141,288,130,319,110,338,84,342,60,326,48,305)
+    private val rightMouth=polygon(326,255,337,218,360,201,385,200,408,220,419,246,416,275,404,299,382,311,360,304,339,282)
+    fun opening(id:String,portal:Point)=if(id=="cave")caveMouth else if(portal.x<0f)leftMouth else rightMouth
     fun samePosition(a:Float,b:Float)=abs(a-b)<.001f
 }
