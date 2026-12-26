@@ -1,0 +1,326 @@
+package com.example.livingaquarium
+
+import android.content.Context
+import android.graphics.*
+import android.os.SystemClock
+import android.view.*
+import kotlin.math.*
+import kotlin.random.Random
+
+class AquariumView(context:Context,private val wallpaper:Boolean):View(context) {
+    var state=GameState(context,wallpaper)
+        private set
+    fun switchProfile(master:Boolean){
+        if(state.master==master)return
+        if(!wallpaper){state.advance();state.save();Profiles.select(context,master)}
+        state=GameState(context,wallpaper,master);background=null
+        inspectMode=false;resetFromSave();modeChanged()
+    }
+    private val art=Art()
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private data class Swimmer(val id:Long,val kind:Int,var x:Float,var y:Float,var heading:Float,var goal:Float,var timer:Float,var speed:Float,var phase:Float,var face:Float,var rest:Float=0f)
+    private data class Pellet(var x:Float,var y:Float,val premium:Boolean,var age:Float=0f)
+    private data class Spark(val x:Float,val y:Float,var life:Float=1f)
+    private data class Falling(val drop:GoldDrop,val x:Float,val y:Float,var age:Float=0f)
+    private val fish=mutableListOf<Swimmer>()
+    private val pellets=mutableListOf<Pellet>()
+    private val sparks=mutableListOf<Spark>()
+    private val falling=mutableListOf<Falling>()
+    private var knownGold=emptySet<String>()
+    private var piles=emptyMap<Int,List<GoldDrop>>()
+    private var last=SystemClock.elapsedRealtime()
+    private var clock=0f;private var saveClock=0f;private var autoClock=0f
+    private var background:Bitmap?=null;private var night=false;private var renderedTheme="";private var renderedLights=true
+    private var rosterKey=""
+    private var placementId:String?=null
+    private data class Target(val index:Int=-1,val gearId:String?=null)
+    private var selected:Target?=null
+    private var draft:Placement?=null
+    private var dragOffsetX=0f;private var dragOffsetY=0f
+    private var dragging=false
+    private var moved=false
+    private var downX=0f;private var downY=0f
+    var decorateMode=false
+        private set
+    val selectedName:String? get()=Catalog.get(placementId ?: selectedItem()?.id ?: "")?.name
+    val canStoreSelection:Boolean get()=decorateMode&&placementId==null&&selected?.let{it.gearId==null&&it.index in state.placements.indices}==true
+    val placingNew:Boolean get()=placementId!=null
+    var modeChanged:()->Unit={}
+    var inspectMode=false
+        set(v){field=v;if(v)endDecorating(false);invalidate()}
+    private fun item(ref:Target)=if(ref.gearId!=null)state.gearPositions[ref.gearId] else state.placements.getOrNull(ref.index)
+    private fun selectedItem()=selected?.let{item(it)}
+    private fun objectSize(id:String,w:Float)=w*(if(Catalog.get(id)?.group=="Gear") .145f else .235f)
+    private fun displayY(y:Float)=if(wallpaper)y-.12f*((y-.25f)/.65f).coerceIn(0f,1f) else y
+    private fun clamped(id:String,x:Float,y:Float):Placement{
+        val edge=if(Catalog.get(id)?.group=="Gear") .075f else .13f
+        val half=objectSize(id,width.toFloat())*.63f/height.coerceAtLeast(1)
+        val margin=half.coerceIn(.09f,.35f)
+        return Placement(id,x.coerceIn(edge,1f-edge),y.coerceIn(margin,1f-margin).coerceAtMost(.93f))
+    }
+    var inspect:(Long)->Unit={}
+    var feedback:(String)->Unit={}
+    var changed:()->Unit={}
+    var running=true
+        set(v){field=v;last=SystemClock.elapsedRealtime();if(v&&!wallpaper)invalidate()}
+    init{state.advance();if(!wallpaper){state.refreshProduction();state.save()};syncFish();refreshPiles(false)}
+    private fun syncFish(){
+        val pets=state.activePets();val key=pets.joinToString(","){it.id.toString()};if(key==rosterKey)return;rosterKey=key
+        val pool=fish.toMutableList();fish.clear()
+        for(pet in pets){val match=pool.indexOfFirst{it.id==pet.id&&it.kind==pet.kind};if(match>=0)fish.add(pool.removeAt(match))else{
+            val k=pet.kind;val a=Random.nextFloat()*6.283f;fish.add(Swimmer(pet.id,k,.17f+Random.nextFloat()*.66f,if(k==7||k==12)(if(wallpaper).74f else .83f) else .19f+Random.nextFloat()*.57f,a,a,1f,Catalog.fish[k].speed*.8f,Random.nextFloat()*6.283f,if(cos(a)>0)1f else -1f))
+        }}
+    }
+    private fun refreshPiles(animate:Boolean){
+        val now=System.currentTimeMillis();val keys=state.drops.map{it.key}.toSet()
+        falling.removeAll{it.drop.key !in keys}
+        if(animate)for(d in state.drops)if(d.key !in knownGold&&now-d.made in 0L..5500L){
+            val f=fish.firstOrNull{it.id==d.fishId}
+            if(f!=null)falling.add(Falling(d,(f.x-cos(f.heading)*.05f).coerceIn(.07f,.93f),f.y))
+        }
+        knownGold=keys;piles=state.drops.groupBy{it.slot}
+    }
+    fun sync(){state.advance();syncFish();refreshPiles(true);if(!wallpaper)state.save();invalidate();changed()}
+    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();knownGold=emptySet();autoClock=0f;cancelPlacement();sync()}
+    fun startDecorating(){
+        inspectMode=false;decorateMode=true;selected=null;placementId=null;draft=null;dragging=false
+        modeChanged();invalidate()
+    }
+    fun beginPlacement(id:String){
+        if(state.count(id)<1||state.placements.size>=12){feedback(if(state.placements.size>=12)"Maximum 12 decorations" else "Not in inventory");return}
+        startDecorating();placementId=id
+        feedback("Tap or drag in the tank to place ${Catalog.get(id)?.name}");modeChanged();invalidate()
+    }
+    fun selectGear(id:String){startDecorating();if(id in state.gear)selected=Target(gearId=id);modeChanged();invalidate()}
+    fun selectDecor(id:String){startDecorating();val index=state.placements.indexOfLast{it.id==id};if(index>=0)selected=Target(index);modeChanged();invalidate()}
+    private fun endDecorating(notify:Boolean=true){decorateMode=false;placementId=null;selected=null;draft=null;dragging=false;if(notify)modeChanged();invalidate()}
+    fun cancelPlacement(){endDecorating()}
+    fun storeSelection(){
+        val index=selected?.index ?: -1
+        if(!canStoreSelection)return
+        feedback(state.storeDecorAt(index));selected=null;draft=null;dragging=false;sync();modeChanged()
+    }
+    private fun handleDecorationTouch(e:MotionEvent):Boolean{
+        val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{
+                moved=false;downX=x;downY=y
+                val id=placementId
+                if(id!=null){draft=clamped(id,x,y);dragOffsetX=0f;dragOffsetY=0f;dragging=true}
+                else{
+                    // Prefer the currently selected item when overlapping; otherwise take the frontmost object.
+                    val refs=state.gearPositions.keys.toList().asReversed().map{Target(gearId=it)}+state.placements.indices.reversed().map{Target(it)}
+                    fun hits(ref:Target):Boolean{val d=item(ref) ?: return false;val r=objectSize(d.id,w)*.65f;return abs((d.x-x)*w)<=r&&abs((d.y-y)*h)<=r}
+                    selected=selected?.takeIf{hits(it)} ?: refs.firstOrNull{hits(it)}
+                    val d=selectedItem()
+                    if(d!=null){dragOffsetX=d.x-x;dragOffsetY=d.y-y;draft=d;dragging=true}
+                    else{draft=null;dragging=false;feedback("Tap an owned decoration or gear to select it")}
+                }
+                parent?.requestDisallowInterceptTouchEvent(true);modeChanged();invalidate()
+            }
+            MotionEvent.ACTION_MOVE->if(dragging){
+                if(hypot((x-downX)*w,(y-downY)*h)>w*.009f)moved=true
+                if(moved||placementId!=null){draft?.let{draft=clamped(it.id,x+dragOffsetX,y+dragOffsetY)};invalidate()}
+            }
+            MotionEvent.ACTION_UP->{
+                val newId=placementId
+                if(hypot((x-downX)*w,(y-downY)*h)>w*.009f)moved=true
+                val d=draft?.let{if(moved||newId!=null)clamped(it.id,x+dragOffsetX,y+dragOffsetY)else it}
+                if(dragging&&d!=null&&(moved||newId!=null)){
+                    if(newId!=null){
+                        val before=state.placements.size
+                        feedback(state.place(newId,d.x,d.y));placementId=null
+                        if(state.placements.size>before)selected=Target(state.placements.lastIndex)
+                    }else selected?.let{ref->if(ref.gearId!=null)state.moveGear(ref.gearId,d.x,d.y) else state.moveDecor(ref.index,d.x,d.y)}
+                }
+                dragging=false;draft=null;parent?.requestDisallowInterceptTouchEvent(false);sync();modeChanged()
+            }
+            MotionEvent.ACTION_CANCEL->{dragging=false;draft=null;parent?.requestDisallowInterceptTouchEvent(false);invalidate();modeChanged()}
+        }
+        return true
+    }
+    fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false){
+        if(wallpaper)return
+        // Inspect is an exclusive mode: no taps, buttons or auto-feeder may create food.
+        if(inspectMode||decorateMode){if(!quiet)feedback("Finish inspecting or placing first");return}
+        if(pellets.size>36){if(!quiet)feedback("Wait for the fish to finish eating");return}
+        if(fish.isEmpty()){if(!quiet)feedback("Add a fish from inventory first");return}
+        val premium=state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
+        repeat(4){pellets.add(Pellet((x+(Random.nextFloat()-.5f)*.09f).coerceIn(.04f,.96f),(y+Random.nextFloat()*.025f).coerceIn(.03f,.86f),premium))}
+        changed();invalidate()
+    }
+    private fun pileX(slot:Int)=.095f+(slot%6)*.162f
+    private fun pileY(slot:Int)=if(wallpaper){if(slot<6).795f else .847f}else{if(slot<6).914f else .967f}
+    private fun fallPosition(d:Falling):Pair<Float,Float>{
+        val t=(d.age/2.7f).coerceIn(0f,1f);val eased=t*t*(3-2*t)
+        return Pair(d.x+(pileX(d.drop.slot)-d.x)*eased,d.y+(pileY(d.drop.slot)-d.y)*t)
+    }
+    override fun onTouchEvent(e:MotionEvent):Boolean{
+        if(wallpaper)return false
+        if(decorateMode&&width>0&&height>0)return handleDecorationTouch(e)
+        if(e.action==MotionEvent.ACTION_DOWN&&width>0&&height>0){
+            val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
+            if(inspectMode){
+                val f=fish.minByOrNull{hypot((it.x-x)*w,(it.y-y)*h)}
+                if(f!=null&&hypot((f.x-x)*w,(f.y-y)*h)<w*.14f){inspect(f.id)}else feedback("Tap directly on a fish")
+                return true
+            }
+            val drop=falling.minByOrNull{val pos=fallPosition(it);hypot((pos.first-x)*w,(pos.second-y)*h)}
+            if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){feedback(state.collectDrop(drop.drop.key));refreshPiles(false);changed();invalidate();return true}}
+            val slot=piles.keys.minByOrNull{hypot((pileX(it)-x)*w,(pileY(it)-y)*h)}
+            if(slot!=null&&hypot((pileX(slot)-x)*w,(pileY(slot)-y)*h)<w*.105f){feedback(state.collectSlot(slot));refreshPiles(false);changed();invalidate();return true}
+            feed(x,y);return true
+        }
+        return true
+    }
+    fun save(){if(!wallpaper){state.advance();state.save()}}
+    private fun color(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
+    private fun step(dt:Float,w:Float,h:Float){
+        clock+=dt;saveClock+=dt
+        if(saveClock>=2f){
+            saveClock=0f
+            if(wallpaper){val active=Profiles.active(context);if(active!=state.master)switchProfile(active) else if(state.reload(true))syncFish()}
+            state.advance();if(!wallpaper)state.refreshProduction();refreshPiles(true)
+            if(!wallpaper){state.save();changed()}
+        }
+        falling.forEach{it.age+=dt};falling.removeAll{it.age>=2.7f}
+        if(!wallpaper){
+            state.activeHunger(dt)
+        }
+        // Freeze already-dropped pellets and the auto-feeder during inspection.
+        // Existing food is preserved and resumes after exiting inspection.
+        if(!wallpaper&&!inspectMode&&!decorateMode){
+            val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
+            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35}){val d=state.gearPositions["auto"];feed(d?.x ?: .5f,((d?.y ?: .09f)+.05f).coerceAtMost(.78f),true)}}}
+        }
+        for(f in fish){
+            val pet=state.pet(f.id) ?: continue
+            val s=Catalog.fish[f.kind];val bottom=f.kind==7||f.kind==12;val floor=if(wallpaper).75f else .84f
+            f.timer-=dt;f.rest=(f.rest-dt).coerceAtLeast(0f)
+            val target=if(!wallpaper&&!inspectMode&&!decorateMode&&pet.hunger>12)pellets.filter{!bottom||it.y>.73f}.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
+            if(target!=null){
+                f.goal=atan2((target.y-f.y)*h,(target.x-f.x)*w)
+                if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
+                    pellets.remove(target);state.eat(f.id,target.premium);sparks.add(Spark(f.x,f.y));state.popMessage()?.let{feedback(it)};changed()
+                }
+            }else if(f.timer<=0){
+                f.goal+=Random.nextFloat()*2.4f-1.2f;f.timer=1.6f+Random.nextFloat()*3.8f
+                if(Random.nextFloat()<.16f&&!bottom){f.rest=.6f+Random.nextFloat()*1.3f}
+                // Loose schooling for social species; nearby neighbors align while retaining space.
+                if(f.kind in listOf(0,1,3,4,5,6,9,11)){
+                    val school=fish.filter{it!==f&&it.kind==f.kind&&hypot(it.x-f.x,(it.y-f.y)*h/w)<.31f}
+                    if(school.isNotEmpty()){
+                        val vx=school.map{cos(it.heading)}.average().toFloat();val vy=school.map{sin(it.heading)}.average().toFloat()
+                        val cx=school.map{it.x}.average().toFloat();val cy=school.map{it.y}.average().toFloat()
+                        val toward=atan2((cy-f.y)*h,(cx-f.x)*w)
+                        f.goal=atan2(vy*.52f+sin(f.goal)*.28f+sin(toward)*.20f,vx*.52f+cos(f.goal)*.28f+cos(toward)*.20f)
+                    }
+                }
+                if(!bottom&&state.placements.isNotEmpty()&&Random.nextFloat()<.10f){
+                    val d=state.placements.random();val dy=(displayY(d.y)-.10f).coerceIn(.14f,floor-.02f)
+                    f.goal=atan2((dy-f.y)*h,(d.x-f.x)*w)
+                }
+            }
+            if(target==null){
+                val near=fish.firstOrNull{it!==f&&hypot(it.x-f.x,(it.y-f.y)*h/w)<s.size*.43f}
+                if(near!=null){
+                    val away=atan2((f.y-near.y)*h,(f.x-near.x)*w)
+                    f.goal=atan2(sin(f.goal)*.85f+sin(away)*.15f,cos(f.goal)*.85f+cos(away)*.15f)
+                }
+            }
+            if(f.x<.12f||f.x>.88f||(!bottom&&(f.y<.11f||f.y>floor)))f.goal=atan2(((if(bottom)floor else .46f)-f.y)*h,(.5f-f.x)*w)
+            if(bottom&&(f.y<floor-.05f||f.y>floor+.05f))f.goal=atan2((floor-f.y)*h,cos(f.heading)*w*.18f)
+            val delta=atan2(sin(f.goal-f.heading),cos(f.goal-f.heading));f.heading+=delta*(1f-exp(-dt*2.1f))
+            val goalSpeed=s.speed*(if(target!=null)1.5f else if(f.rest>0f).32f else .79f+.15f*sin(clock*.65f+f.phase))*(if(pet.health<45f).6f else 1f)*(1f+pet.rarity.ordinal*.025f)
+            f.speed+=(goalSpeed-f.speed)*(1f-exp(-dt*2.6f));f.x=(f.x+cos(f.heading)*f.speed*dt).coerceIn(.075f,.925f);f.y=(f.y+sin(f.heading)*f.speed*dt*w/h).coerceIn(if(bottom)floor-.07f else .07f,if(wallpaper)floor+.055f else .90f)
+            f.phase+=dt*(4.2f+36f*f.speed)*(1f+pet.rarity.ordinal*.045f);val wanted=cos(f.heading).coerceIn(-1f,1f);f.face+=(wanted-f.face)*(1f-exp(-dt*5f))
+        }
+        sparks.forEach{it.life-=dt};sparks.removeAll{it.life<=0f}
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);background=null}
+    private fun coin(c:Canvas,x:Float,y:Float,r:Float,rarity:Rarity,flat:Boolean=false){
+        val hh=if(flat)r*.48f else r*.84f
+        color(0xff8e5a1d.toInt());c.drawOval(x-r,y-hh+r*.18f,x+r,y+hh+r*.18f,p)
+        color(Color.WHITE);p.shader=LinearGradient(x,y-hh,x,y+hh,intArrayOf(0xfffff6b0.toInt(),0xffeab34a.toInt(),0xffb87520.toInt()),null,Shader.TileMode.CLAMP);c.drawOval(x-r,y-hh,x+r,y+hh,p);p.shader=null
+        color(if(rarity.ordinal>=3)rarity.tint else 0xfffddd83.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,r*.16f);c.drawOval(x-r*.73f,y-hh*.73f,x+r*.73f,y+hh*.73f,p);p.style=Paint.Style.FILL
+        if(!flat){color(0xff9c641f.toInt());c.drawCircle(x,y,r*.24f,p)}
+    }
+    override fun onDraw(c:Canvas){
+        super.onDraw(c);val w=width.toFloat();val h=height.toFloat();if(w<1f||h<1f)return
+        val now=SystemClock.elapsedRealtime();val dt=((now-last).coerceIn(0,50))/1000f;last=now
+        if(running)step(dt,w,h)
+        val lamp=state.lampOn&&"lamp" in state.gear
+        val chosen=state.backgroundId
+        if(background==null||night!=lamp||renderedTheme!=chosen||renderedLights!=state.lightEffects){
+            night=lamp;renderedTheme=chosen;renderedLights=state.lightEffects
+            val bw=min(width,720);val bh=(height.toFloat()*bw/width).roundToInt().coerceAtLeast(1)
+            background=art.sceneBitmap(bw,bh,lamp,wallpaper,chosen,state.lightEffects)
+        }
+        background?.let{color(Color.WHITE);c.drawBitmap(it,null,RectF(0f,0f,w,h),p)}
+        // Varied plants and natural rock silhouettes instead of a row of identical plants.
+        val shift=if(wallpaper).12f else 0f
+        if(chosen==Catalog.DEFAULT_BACKGROUND){
+        art.decor(c,"plant",w*.045f,h*(.84f-shift),w*.26f,clock*.5f)
+        art.decor(c,"wood",w*.19f,h*(.89f-shift),w*.25f,clock)
+        art.decor(c,"plant",w*.35f,h*(.89f-shift),w*.17f,clock*.5f+2)
+        art.decor(c,"cave",w*.70f,h*(.91f-shift),w*.18f)
+        art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4)
+        }
+        // A localized glow follows the installed moonlight lamp, while its existing
+        // ambient night palette remains a tank-wide effect.
+        if(lamp&&state.lightEffects){
+            val d=if(selected==Target(gearId="lamp")&&draft!=null)draft else state.gearPositions["lamp"]
+            if(d!=null){
+                val lx=d.x*w;val ly=displayY(d.y)*h+w*.055f
+                color(Color.WHITE);p.shader=RadialGradient(lx,ly,w*.46f,intArrayOf(0x55b6a8ff,0x18b3bbff,0x00ffffff),null,Shader.TileMode.CLAMP)
+                c.drawCircle(lx,ly,w*.46f,p);p.shader=null
+            }
+        }
+        for((i,d) in state.placements.withIndex()){
+            val draw=if(selected==Target(i)&&draft!=null)draft!! else d
+            art.decor(c,draw.id,draw.x*w,displayY(draw.y)*h,objectSize(draw.id,w),clock)
+        }
+        for((id,d) in state.gearPositions){
+            val draw=if(selected==Target(gearId=id)&&draft!=null)draft!! else d
+            art.decor(c,draw.id,draw.x*w,displayY(draw.y)*h,objectSize(draw.id,w),clock)
+        }
+        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),clock)}
+        if(state.bubbles)for(i in 0 until 19){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
+        // The air stream follows its installed pump, including when moved.
+        val pump=if(selected==Target(gearId="pump")&&draft!=null)draft else state.gearPositions["pump"]
+        if(pump!=null&&state.bubbles){for(i in 0..12){
+            val t=(clock*(.15f+i%3*.01f)+i/13f)%1f
+            val y=(displayY(pump.y)-t*.9f)*h;val x=pump.x*w+sin(t*12+i)*w*.012f
+            if(y>0){val r=w*(.0045f+i%4*.0018f);color(0x88b1f4ff.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.002f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL;color(0xaaccffff.toInt());c.drawCircle(x-r*.35f,y-r*.4f,r*.2f,p)}
+        }}
+        for(f in fish){
+            val pet=state.pet(f.id) ?: continue;val s=Catalog.fish[f.kind];val fSign=if(f.face>=0)1f else -1f;val face=fSign*(.56f+.44f*abs(f.face));val tilt=if(f.kind in listOf(7,8,12,13))0f else (sin(f.heading)*fSign*32f).coerceIn(-36f,36f)
+            art.fish(c,f.kind,f.x*w,f.y*h,s.size*w*(1.08f+pet.growth*.002f),f.phase,face,tilt,pet.rarity,state.rarityEffects)
+            if(inspectMode&&!wallpaper){color(pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,s.size*w*.65f,p);p.style=Paint.Style.FILL}
+        }
+        if(!inspectMode&&!decorateMode)for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
+        if(state.quality<70f){color(Color.argb(((70f-state.quality)*.8f).toInt(),109,133,78));c.drawRect(0f,0f,w,h,p)}
+        val flying=falling.map{it.drop.key}.toHashSet()
+        for((slot,all) in piles){
+            val ds=all.filter{it.key !in flying};if(ds.isEmpty())continue;val total=ds.sumOf{it.amount};val px=pileX(slot)*w;val py=pileY(slot)*h
+            val rarity=ds.maxByOrNull{it.rarity.ordinal}?.rarity ?: Rarity.COMMON
+            val count=(1+sqrt(ds.size.toFloat())*2).toInt().coerceAtMost(14);val r=w*.017f
+            for(i in 0 until count){val cx=px+(i%3-1)*r*.95f;val cy=py-(i/3)*r*.65f;coin(c,cx,cy,r,rarity,true)}
+            if(!wallpaper){color(0xfff8de91.toInt());p.textSize=w*.026f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText(total.toString(),px,py-r*(count/3+1),p);p.textAlign=Paint.Align.LEFT}
+        }
+        for(f in falling){val pos=fallPosition(f);coin(c,pos.first*w,pos.second*h,w*.024f,f.drop.rarity)}
+        for(s in sparks){color(Color.argb((s.life*230).toInt().coerceIn(0,255),246,215,126));p.textSize=w*.034f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText("+XP",s.x*w,s.y*h-(1-s.life)*w*.09f,p);p.textAlign=Paint.Align.LEFT}
+        if(!wallpaper&&decorateMode){
+            val d=draft ?: selectedItem()
+            if(d!=null){
+                val cx=d.x*w;val cy=d.y*h;val r=objectSize(d.id,w)*.65f
+                color(0xffc1f8dc.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(2f,w*.004f);c.drawRoundRect(cx-r,cy-r,cx+r,cy+r,w*.024f,w*.024f,p);p.style=Paint.Style.FILL
+                color(0xe508263b.toInt());c.drawRoundRect(cx-r,cy-r-w*.052f,cx+r,cy-r,w*.012f,w*.012f,p)
+                color(0xffe8f7f3.toInt());p.textAlign=Paint.Align.CENTER;p.textSize=w*.026f;p.typeface=Typeface.DEFAULT_BOLD;c.drawText(if(Catalog.get(d.id)?.group=="Gear")"GEAR" else "DECOR",cx,cy-r-w*.014f,p);p.textAlign=Paint.Align.LEFT
+            }
+        }
+        if(!wallpaper&&inspectMode){color(0xd508263b.toInt());c.drawRoundRect(w*.06f,h*.05f,w*.94f,h*.13f,12f,12f,p);color(0xffe8f7f3.toInt());p.textSize=w*.035f;p.textAlign=Paint.Align.CENTER;c.drawText("Inspect mode · feeding paused",w*.50f,h*.1f,p);p.textAlign=Paint.Align.LEFT}
+        if(wallpaper&&state.master){color(0xffe6ca89.toInt());p.textSize=w*.024f;p.textAlign=Paint.Align.CENTER;p.typeface=Typeface.DEFAULT_BOLD;c.drawText("MASTER TEST AQUARIUM",w*.5f,h*.12f,p);p.textAlign=Paint.Align.LEFT}
+        if(!wallpaper&&running){if(state.fps==60)postInvalidateOnAnimation()else postInvalidateDelayed(33)}
+    }
+}

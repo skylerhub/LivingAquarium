@@ -1,0 +1,53 @@
+package com.example.livingaquarium
+
+data class Item(val id:String,val name:String,val group:String,val level:Int,val price:Int,val rarity:String,val description:String,
+                val color:Int=0,val speed:Float=.09f,val size:Float=.15f)
+object Catalog {
+    val fish=listOf(
+        Item("0","Neon Tetra","Fish",1,50,"Common","A tiny, shimmering schooling fish.",0xff3ce8f6.toInt(),.13f,.105f),
+        Item("1","Fancy Guppy","Fish",2,100,"Common","A colorful fan-tailed swimmer.",0xffffb64f.toInt(),.105f,.14f),
+        Item("2","Royal Betta","Fish",4,250,"Uncommon","Graceful, flowing violet fins.",0xffb16ef9.toInt(),.065f,.18f),
+        Item("3","Angelfish","Fish",6,450,"Rare","Tall fins and silver stripes.",0xffe4e7d7.toInt(),.075f,.17f),
+        Item("4","Sunset Discus","Fish",10,750,"Rare","Round, warm orange body.",0xfff8874c.toInt(),.07f,.18f),
+        Item("5","Clownfish","Fish",8,500,"Rare","Orange reef fish with white bands.",0xffff8b40.toInt(),.095f,.16f),
+        Item("6","Blue Tang","Fish",12,800,"Epic","Electric blue with a golden tail.",0xff407cfb.toInt(),.14f,.17f),
+        Item("7","Cherry Shrimp","Fish",8,150,"Uncommon","A delicate bottom explorer.",0xffea6478.toInt(),.045f,.13f),
+        Item("8","Golden Seahorse","Fish",14,1000,"Epic","An upright swimmer with a curled tail.",0xffe7b75b.toInt(),.047f,.16f),
+        Item("9","Golden Discus","Fish",15,1500,"Epic","Radiant gold with turquoise markings.",0xfff4ce52.toInt(),.06f,.19f),
+        Item("10","Lionfish","Fish",25,2200,"Legendary","Dramatic striped fins.",0xffd59364.toInt(),.06f,.21f),
+        Item("11","Sapphire Koi","Fish",40,5000,"Legendary","A long, lustrous blue-and-white koi.",0xff67b9ed.toInt(),.09f,.22f),
+        Item("12","Ruby Starfish","Fish",30,3000,"Legendary","A five-armed bottom dweller.",0xffef6b65.toInt(),.025f,.16f),
+        Item("13","Moonlight Jelly","Fish",50,8000,"Legendary","A translucent drifting bell.",0xffb2c0fa.toInt(),.04f,.21f)
+    )
+    val other=listOf(
+        Item("food","Basic Flakes ×20","Food",1,30,"Common","Four flakes per serving."),
+        Item("premium","Premium Pellets ×20","Food",9,80,"Rare","More XP and improved fullness."),
+        Item("plant","Anubias","Decor",3,100,"Common","Broad lush green leaves."),
+        Item("wood","Bonsai Driftwood","Decor",5,250,"Uncommon","Twisting natural branches."),
+        Item("cave","Stone Cave","Decor",7,150,"Common","A shelter among layered rocks."),
+        Item("coral","Rose Coral","Decor",10,350,"Rare","A branching pink ornament."),
+        Item("ruins","Ancient Ruins","Decor",15,800,"Epic","A lost stone arch."),
+        Item("chest","Sunken Treasure","Decor",30,1600,"Legendary","Extends gold lifetime to 48h; two chests to 72h."),
+        Item("filter","Water Filter","Gear",5,300,"Uncommon","Passively improves water quality."),
+        Item("lamp","Moonlight Lamp","Gear",12,450,"Rare","Switches the tank to violet-blue light."),
+        Item("pump","Air Pump","Gear",18,600,"Epic","Extra bubbles and slower water decay."),
+        Item("auto","Auto Feeder","Gear",20,1500,"Epic","Feeds hungry fish every 35s while playing."),
+        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Automatically banks newly produced gold when enabled.")
+    )
+    const val DEFAULT_BACKGROUND="bg_classic"
+    val backgrounds=listOf(
+        Item(DEFAULT_BACKGROUND,"Classic Aquarium","Backgrounds",1,0,"Common","The original blue planted aquarium."),
+        Item("bg_amazon","Amazon River","Backgrounds",3,220,"Common","Emerald water, river roots and lush reeds."),
+        Item("bg_reef","Coral Garden","Backgrounds",7,500,"Uncommon","Colorful branching coral and tropical blue water."),
+        Item("bg_lagoon","Sapphire Lagoon","Backgrounds",12,850,"Rare","Sunlit turquoise water and pale rippling sand."),
+        Item("bg_cave","Moonlit Cavern","Backgrounds",18,1250,"Epic","Slate cliffs, amethyst crystals and soft moonlight."),
+        Item("bg_temple","Sunken Temple","Backgrounds",25,2000,"Epic","Ancient stone columns and submerged arches."),
+        Item("bg_abyss","Luminous Abyss","Backgrounds",35,3200,"Legendary","Bioluminescent plants in deep violet water."),
+        Item("bg_gold","Golden Sanctuary","Backgrounds",45,4500,"Legendary","Warm amber rays and ornate underwater ruins.")
+    )
+    val all=fish+other+backgrounds
+    fun get(id:String)=all.firstOrNull{it.id==id}
+    fun threshold(level:Int)=100+5*(level-1)
+    fun capacity(level:Int)= (10+((level-1)/5)*2).coerceAtMost(30)
+    fun reward(level:Int)=if(level==50)10000 else if(level%10==0)level*50 else 70+level*20
+}

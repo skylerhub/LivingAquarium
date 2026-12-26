@@ -1,0 +1,371 @@
+package com.example.livingaquarium
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.*
+
+data class Placement(val id:String,val x:Float,val y:Float)
+data class Award(val id:String,val name:String,val description:String,val target:Int,val progress:Int,val reward:Int)
+
+/** Debug-only profile selector. Release builds always use the original player save. */
+object Profiles {
+    fun active(context:Context)=BuildConfig.DEBUG&&context.getSharedPreferences("aquarium_profile",Context.MODE_PRIVATE).getBoolean("master",false)
+    fun select(context:Context,master:Boolean){context.getSharedPreferences("aquarium_profile",Context.MODE_PRIVATE).edit().putBoolean("master",BuildConfig.DEBUG&&master).apply()}
+}
+class GameState(context:Context,private val readOnly:Boolean=false,requestedMaster:Boolean=Profiles.active(context)) {
+    val master=BuildConfig.DEBUG&&requestedMaster
+    private val prefs=context.getSharedPreferences(if(master)"aquarium_master" else "aquarium",Context.MODE_PRIVATE)
+    var level=1;private set
+    var xp=0;private set
+    var coins=150;private set
+    var feeds=30;private set
+    var premium=0;private set
+    var quality=100f;private set
+    val hunger:Float get()=activePets().map{it.hunger}.average().let{if(it.isNaN())0f else it.toFloat()}
+    var premiumSelected=false;var fps=60;var lampOn=false;var autoOn=true;var collectorOn=false
+    val pets=mutableListOf<Pet>()
+    val inventory=mutableMapOf<String,Int>()
+    val placements=mutableListOf<Placement>()
+    val gear=mutableSetOf<String>()
+    val gearPositions=mutableMapOf<String,Placement>()
+    val seen=mutableSetOf<String>()
+    val seenRarities=mutableSetOf<String>()
+    val discovered=mutableSetOf<String>()
+    var tutorialStep=-1;private set
+    var tutorialReward=false;private set
+    var rarityEffects=true
+    var lightEffects=true
+    var bubbles=true
+    var wallpaperFps=30
+    fun variantKey(kind:Int,rarity:Rarity)="$kind:${rarity.ordinal}"
+    fun hasVariant(kind:Int,rarity:Rarity)=variantKey(kind,rarity) in discovered
+    fun discoveredCount(kind:Int)=Rarity.values().count{hasVariant(kind,it)}
+    fun petName(p:Pet)=p.nickname.ifBlank{Catalog.fish[p.kind].name}
+    fun rename(id:Long,name:String):Boolean{val p=pet(id) ?: return false;p.nickname=name.trim().replace(Regex("[\r\n\t]+")," ").take(24);save();return true}
+    fun startTutorial(){if(!master){tutorialStep=0;save()}}
+    fun skipTutorial(){tutorialStep=10;save()}
+    fun nextTutorial():String?{
+        if(master||tutorialStep !in 0..9)return null
+        tutorialStep++
+        val completed=tutorialStep==10&&!tutorialReward
+        if(completed){tutorialReward=true;coins+=100;feeds+=10}
+        save();return if(completed)"Tutorial complete! +100 gold and +10 food" else if(tutorialStep==10)"Tutorial complete!" else null
+    }
+    val claimed=mutableSetOf<String>()
+    val drops=mutableListOf<GoldDrop>()
+    val ownedBackgrounds=mutableSetOf(Catalog.DEFAULT_BACKGROUND)
+    var backgroundId=Catalog.DEFAULT_BACKGROUND;private set
+    var eaten=0;private set
+    var purchases=0;private set
+    var placed=0;private set
+    var cleaned=0;private set
+    var collected=0;private set
+    var lastDaily=""
+    var message:String?=null;private set
+    private var nextId=1L
+    private var simulatedAt=System.currentTimeMillis()
+    private var currentJson=""
+    init { reload(true) }
+
+    fun activePets()=pets.filter{it.active}
+    fun storedPets(kind:Int?=null)=pets.filter{!it.active&&(kind==null||it.kind==kind)}
+    fun pet(id:Long)=pets.firstOrNull{it.id==id}
+    fun goldHours()=Treasury.lifetimeHours(placements.count{it.id=="chest"})
+    fun goldLimit()=Treasury.limit(level)
+    fun pendingGold()=drops.sumOf{it.amount}
+    fun slotGold(slot:Int)=drops.filter{it.slot==slot}.sumOf{it.amount}
+    private fun safeFloat(d:Double,default:Float)=d.toFloat().let{if(it.isFinite())it.coerceIn(0f,100f) else default}
+    private fun createPet(kind:Int,rarity:Rarity,active:Boolean,now:Long=System.currentTimeMillis(),oldHunger:Float=55f):Pet{
+        val id=nextId++;val p=Pet(id,kind,rarity,now,active,oldHunger)
+        p.period=Treasury.period(p);p.nextGold=if(active)Treasury.firstDrop(now,id) else 0
+        pets.add(p);seen.add(kind.toString());seenRarities.add(rarity.name);discovered.add(variantKey(kind,rarity));return p
+    }
+    private fun strings(o:JSONObject,key:String,dest:MutableSet<String>){dest.clear();val a=o.optJSONArray(key) ?: JSONArray();for(i in 0 until min(a.length(),150))dest.add(a.optString(i))}
+    fun reload(force:Boolean=false):Boolean{
+        val latest=prefs.getString("state13","") ?: ""
+        val legacy=prefs.getString("state12","") ?: ""
+        val marker=if(latest.isNotEmpty())latest else "legacy:$legacy"
+        if(!force&&marker==currentJson)return false
+        if(latest.isNotEmpty())try{fromJson(JSONObject(latest));currentJson=latest;return true}catch(_:Exception){}
+        if(!force&&legacy.isEmpty())return false
+        if(master){seedMaster();if(!readOnly)save();return true}
+        val now=System.currentTimeMillis()
+        if(legacy.isNotEmpty())try{fromJson(JSONObject(legacy));currentJson=marker;if(!readOnly)save();return true}catch(_:Exception){}
+        level=(prefs.getInt("xp",0)/100+1).coerceIn(1,50);xp=if(level==50)0 else prefs.getInt("xp",0)%100
+        coins=prefs.getInt("coins",150).coerceAtLeast(0);feeds=prefs.getInt("feeds",30).coerceAtLeast(0);quality=prefs.getFloat("quality",100f).coerceIn(0f,100f)
+        val r=prefs.getString("roster","0,0,0") ?: "0,0,0";pets.clear();nextId=1
+        r.split(',').mapNotNull{it.toIntOrNull()}.filter{it in Catalog.fish.indices}.take(30).forEach{createPet(it,Rarity.COMMON,true,now)}
+        if(prefs.getBoolean("filter",false))gear.add("filter")
+        ensureGearPositions()
+        val old=prefs.getInt("decor",0);if(old in 1..2)placements.add(Placement(if(old==1)"wood" else "cave",prefs.getFloat("decorX",.5f),prefs.getFloat("decorY",.83f)))
+        ownedBackgrounds.clear();ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND);backgroundId=Catalog.DEFAULT_BACKGROUND
+        simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
+    }
+    fun toJson():JSONObject{
+        val o=JSONObject().put("schema",16).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+            .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
+            .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
+            .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
+            .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
+            .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
+        val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname))
+        val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
+        val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
+        val equipment=JSONArray();gearPositions.values.forEach{equipment.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
+        o.put("gearPositions",equipment)
+        o.put("pets",a).put("drops",b).put("placements",c).put("gear",JSONArray(gear.toList())).put("seen",JSONArray(seen.toList())).put("rarities",JSONArray(seenRarities.toList())).put("claimed",JSONArray(claimed.toList()))
+        o.put("eaten",eaten).put("purchases",purchases).put("placed",placed).put("cleaned",cleaned).put("collected",collected).put("lastDaily",lastDaily)
+        return o
+    }
+    private fun fromJson(o:JSONObject){
+        val now=System.currentTimeMillis()
+        level=o.optInt("level",1).coerceIn(1,50);xp=o.optInt("xp").coerceIn(0,Catalog.threshold(level)-1)
+        coins=o.optInt("coins",150).coerceIn(0,100000000);feeds=o.optInt("feeds",30).coerceIn(0,1000000);premium=o.optInt("premium").coerceIn(0,1000000)
+        quality=safeFloat(o.optDouble("quality",100.0),100f)
+        premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
+        tutorialStep=o.optInt("tutorialStep",-1).coerceIn(-1,10);tutorialReward=o.optBoolean("tutorialReward")
+        rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=if(o.optInt("wallpaperFps",30)==20)20 else 30
+        strings(o,"discovered",discovered);discovered.retainAll(Catalog.fish.indices.flatMap{k->Rarity.values().map{variantKey(k,it)}}.toSet())
+        strings(o,"gear",gear);gear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet());gearPositions.clear();strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
+        strings(o,"backgrounds",ownedBackgrounds);ownedBackgrounds.retainAll(Catalog.backgrounds.map{it.id}.toSet());ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND)
+        backgroundId=o.optString("backgroundId",Catalog.DEFAULT_BACKGROUND).takeIf{it in ownedBackgrounds} ?: Catalog.DEFAULT_BACKGROUND
+        pets.clear();inventory.clear();placements.clear();drops.clear();nextId=1
+        val inv=o.optJSONObject("inventory") ?: JSONObject()
+        val a=o.optJSONArray("pets")
+        if(a!=null){
+            for(i in 0 until min(a.length(),500)){
+                val j=a.optJSONObject(i) ?: continue;val id=j.optLong("id",-1);val k=j.optInt("kind",-1)
+                if(id<1||id>1000000000L||k !in Catalog.fish.indices||pet(id)!=null)continue
+                val active=j.optBoolean("active")&&activePets().size<30
+                val p=Pet(id,k,Rarity.from(j.optInt("rarity")),j.optLong("born",now).coerceIn(0L,now),active,safeFloat(j.optDouble("hunger",55.0),55f),safeFloat(j.optDouble("health",100.0),100f).coerceAtLeast(20f),safeFloat(j.optDouble("happy",80.0),80f),safeFloat(j.optDouble("growth",0.0),0f),j.optLong("nextGold",0L),j.optLong("period",0L),j.optString("nickname").take(24))
+                if(p.period !in Treasury.MINUTE..(2*Treasury.HOUR))p.period=Treasury.period(p)
+                if(active&&(p.nextGold<=0||p.nextGold>now+2*Treasury.HOUR))p.nextGold=Treasury.firstDrop(now,id)
+                pets.add(p);seen.add(k.toString());seenRarities.add(p.rarity.name);discovered.add(variantKey(k,p.rarity));nextId=max(nextId,id+1)
+            }
+            nextId=max(nextId,o.optLong("nextId",nextId).coerceIn(1L,1000000001L))
+            val g=o.optJSONArray("drops") ?: JSONArray();val keys=mutableSetOf<String>()
+            for(i in 0 until min(g.length(),Treasury.limit(50))){
+                val j=g.optJSONObject(i) ?: continue
+                val made=j.optLong("made");val expires=j.optLong("expires")
+                val d=GoldDrop(j.optLong("fish"),made,expires,j.optInt("amount").coerceIn(1,35),j.optInt("slot").coerceIn(0,Treasury.SLOTS-1),Rarity.from(j.optInt("rarity")))
+                if(made in 1..now&&expires>o.optLong("simulatedAt",now)&&expires<=made+72*Treasury.HOUR&&keys.add(d.key))drops.add(d)
+            }
+            simulatedAt=o.optLong("simulatedAt",now).coerceIn(0L,now)
+        } else {
+            // v1.2: assign a unique identity to every existing fish, including stored fish.
+            val oldHunger=safeFloat(o.optDouble("hunger",65.0),65f)
+            val r=o.optJSONArray("roster") ?: JSONArray()
+            for(i in 0 until min(r.length(),30)){val k=r.optInt(i,-1);if(k in Catalog.fish.indices)createPet(k,Rarity.COMMON,true,now,oldHunger)}
+            for(k in inv.keys()){val kind=k.toIntOrNull();if(kind!=null&&kind in Catalog.fish.indices){repeat(min(inv.optInt(k).coerceIn(0,500),500-pets.size)){createPet(kind,Rarity.COMMON,false,now,oldHunger)}}}
+            simulatedAt=now
+        }
+        for(k in inv.keys())if(Catalog.get(k)?.group!="Fish"&&Catalog.get(k)!=null)inventory[k]=inv.optInt(k).coerceIn(0,999)
+        val p=o.optJSONArray("placements") ?: JSONArray();for(i in 0 until min(p.length(),12)){val j=p.optJSONObject(i) ?: continue;val id=j.optString("id");if(Catalog.get(id)?.group=="Decor")placements.add(readPlacement(j,id,false))}
+        val equipment=o.optJSONArray("gearPositions") ?: JSONArray()
+        for(i in 0 until min(equipment.length(),10)){val j=equipment.optJSONObject(i) ?: continue;val id=j.optString("id");if(id in gear)gearPositions[id]=readPlacement(j,id,true)}
+        ensureGearPositions()
+
+        eaten=o.optInt("eaten").coerceAtLeast(0);purchases=o.optInt("purchases").coerceAtLeast(0);placed=o.optInt("placed").coerceAtLeast(0);cleaned=o.optInt("cleaned").coerceAtLeast(0);collected=o.optInt("collected").coerceAtLeast(0);lastDaily=o.optString("lastDaily")
+    }
+    fun save(){if(readOnly)return;val j=toJson().toString();if(j!=currentJson){currentJson=j;prefs.edit().putString("state13",j).apply()}}
+    fun import(text:String):Boolean{
+        if(readOnly)return false
+        return try{val o=JSONObject(text);if(o.optBoolean("masterProfile",false)!=master||!o.has("level")||(!o.has("pets")&&!o.has("roster"))||!o.has("inventory"))false else{fromJson(o);advance(System.currentTimeMillis());save();true}}catch(_:Exception){false}
+    }
+
+    /** Called on the game's main thread and on independent read-only wallpaper projections.
+        Wall-clock elapsed time, not frames, drives production and expiry. */
+    fun advance(now:Long=System.currentTimeMillis()):List<GoldDrop>{
+        if(now<simulatedAt)return emptyList()
+        val hours=goldHours()
+        val elapsed=(now-simulatedAt).coerceIn(0L,72*Treasury.HOUR).toDouble()/Treasury.HOUR
+        val active=activePets()
+        if(elapsed>0){
+            val decay=(if("filter" in gear) 2.0-active.size*.12 else -active.size*.34)*(if("pump" in gear&&"filter" !in gear).55 else 1.0)
+            quality=(quality+elapsed*decay).toFloat().coerceIn(0f,100f)
+            for(p in active){
+                p.hunger=(p.hunger+elapsed*2.0).toFloat().coerceIn(0f,100f)
+                val poor=quality<35f||p.hunger>90f
+                p.health=(p.health+elapsed*(if(poor)-1.2 else .9)).toFloat().coerceIn(20f,100f)
+                p.happiness=(p.happiness+elapsed*(if(poor)-1.7 else .6)).toFloat().coerceIn(0f,100f)
+                if(!poor)p.growth=(p.growth+elapsed*.65).toFloat().coerceIn(0f,100f)
+            }
+        }
+        simulatedAt=now
+        val events=Treasury.due(pets,now,hours)
+        val kept=ArrayList<GoldDrop>()
+        if("collector" in gear&&collectorOn){val total=events.sumOf{it.amount};coins=(coins+total).coerceAtMost(100000000);collected=(collected+events.size).coerceAtMost(100000000)}
+        else{
+            for(d in events){
+                drops.removeAll{it.expires<=d.made}
+                if(drops.size<goldLimit()){drops.add(d);kept.add(d)}
+            }
+        }
+        drops.removeAll{it.expires<=now}
+        return kept.filter{it.expires>now}
+    }
+    fun collectSlot(slot:Int):String{
+        advance();val found=drops.filter{it.slot==slot};if(found.isEmpty())return "No gold here yet"
+        val amount=found.sumOf{it.amount};drops.removeAll{it.slot==slot};coins=(coins+amount).coerceAtMost(100000000);collected+=found.size;save();return "+$amount gold!"
+    }
+    fun collectDrop(key:String):String{
+        advance();val d=drops.firstOrNull{it.key==key} ?: return "Gold already collected";drops.remove(d);coins=(coins+d.amount).coerceAtMost(100000000);collected++;save();return "+${d.amount} gold!"
+    }
+    fun collectAll():String{
+        advance();if(drops.isEmpty())return "No gold to collect"
+        val amount=pendingGold();collected+=drops.size;drops.clear();coins=(coins+amount).coerceAtMost(100000000);save();return "+$amount gold collected!"
+    }
+    fun count(id:String)=if(Catalog.get(id)?.group=="Fish")storedPets(id.toIntOrNull()).size else inventory[id] ?: 0
+    fun active(id:String)=if(Catalog.get(id)?.group=="Fish")pets.count{it.active&&it.kind.toString()==id} else placements.count{it.id==id}
+    private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceIn(0,999)}
+    fun capacity()=max(Catalog.capacity(level),activePets().size)
+    fun buy(item:Item):String{
+        advance();if(level<item.level)return "Unlocks at level ${item.level}";if(!master&&coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
+        if(item.group=="Fish"&&pets.size>=500)return "Collection full"
+        if(item.group=="Backgrounds"&&item.id in ownedBackgrounds)return "Background already owned"
+        if(!master)coins-=item.price
+        when(item.group){
+            "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
+            "Food"->if(item.id=="food")feeds+=20 else premium+=20
+            "Gear"->{gear.add(item.id);gearPositions[item.id]=defaultGear(item.id);if(item.id=="lamp")lampOn=true}
+            "Backgrounds"->{ownedBackgrounds.add(item.id);backgroundId=item.id}
+            else->change(item.id,1)
+        }
+        save();return if(item.group=="Backgrounds")"${item.name} purchased and equipped" else "${item.name} added"
+    }
+    fun equipBackground(id:String):String{
+        if(id !in ownedBackgrounds||Catalog.get(id)?.group!="Backgrounds")return "Purchase this background first"
+        backgroundId=id;save();return "${Catalog.get(id)?.name} equipped"
+    }
+    fun deployFish(id:Long):String{
+        advance();val p=pet(id) ?: return "Fish not found";if(p.active)return "Already in tank";if(activePets().size>=Catalog.capacity(level))return "Tank capacity reached"
+        val now=System.currentTimeMillis();p.active=true;p.period=Treasury.period(p);p.nextGold=if(p.nextGold==0L)Treasury.firstDrop(now,p.id) else max(now+p.period,p.nextGold);save();return "Fish #$id added to tank"
+    }
+    fun storeFish(id:Long):String{
+        advance();val p=pet(id) ?: return "Fish not found";if(!p.active)return "Already stored"
+        p.active=false;p.nextGold=max(p.nextGold,System.currentTimeMillis()+p.period);save();return "Fish #$id returned to inventory"
+    }
+    private fun position(id:String,x:Float,y:Float,isGear:Boolean):Placement{
+        val bound=if(isGear).075f else .13f
+        val nx=if(x.isFinite())x.coerceIn(bound,1f-bound) else .5f
+        val ny=if(y.isFinite())y.coerceIn(.09f,.93f) else .8f
+        return Placement(id,nx,ny)
+    }
+    private fun readPlacement(j:JSONObject,id:String,isGear:Boolean)=position(id,j.optDouble("x",.5).toFloat(),j.optDouble("y",.8).toFloat(),isGear)
+    private fun defaultGear(id:String)=when(id){
+        "filter"->Placement(id,.89f,.27f)
+        "lamp"->Placement(id,.50f,.09f)
+        "pump"->Placement(id,.86f,.82f)
+        "auto"->Placement(id,.22f,.09f)
+        else->Placement(id,.13f,.85f)
+    }
+    private fun ensureGearPositions(){gearPositions.keys.retainAll(gear);for(id in gear)if(id !in gearPositions)gearPositions[id]=defaultGear(id)}
+    fun place(id:String,x:Float,y:Float):String{
+        advance();if((!master&&count(id)<1)||Catalog.get(id)?.group!="Decor")return "Not in inventory";if(placements.size>=12)return "Maximum 12 decorations"
+        if(!master)change(id,-1);placements.add(position(id,x,y,false));placed++;save();return "Decoration placed"
+    }
+    fun moveDecor(index:Int,x:Float,y:Float):Boolean{
+        val d=placements.getOrNull(index) ?: return false
+        placements[index]=position(d.id,x,y,false);save();return true
+    }
+    fun moveGear(id:String,x:Float,y:Float):Boolean{
+        if(id !in gear)return false
+        gearPositions[id]=position(id,x,y,true);save();return true
+    }
+    fun storeDecorAt(index:Int):String{
+        advance();val d=placements.getOrNull(index) ?: return "Decoration not found"
+        placements.removeAt(index);change(d.id,1);save();return "Decoration returned to inventory"
+    }
+    fun storeDecor(id:String):String=storeDecorAt(placements.indexOfLast{it.id==id})
+    fun takeFeed():Boolean?{
+        if(master)return premiumSelected
+        val usePremium=premiumSelected&&premium>0
+        if(usePremium)premium-- else if(feeds>0)feeds-- else if(premium>0){premium--;save();return true}else return null
+        save();return usePremium
+    }
+    fun eat(id:Long,isPremium:Boolean){
+        val p=pet(id) ?: return;if(!p.active)return
+        advance();eaten++;p.hunger=(p.hunger-if(isPremium)28 else 18).coerceAtLeast(0f);p.happiness=(p.happiness+3).coerceAtMost(100f)
+        p.health=(p.health+if(quality>=65)1.5f else .35f).coerceAtMost(100f);p.growth=(p.growth+if(isPremium).8f else .35f).coerceAtMost(100f)
+        Treasury.refreshRate(p,System.currentTimeMillis());gainXp(if(isPremium)8 else 5);save()
+    }
+    fun refreshProduction(){val now=System.currentTimeMillis();for(p in activePets())Treasury.refreshRate(p,now)}
+    fun activeHunger(dt:Float){for(p in pets)if(p.active)p.hunger=(p.hunger+dt*.05f).coerceAtMost(100f)}
+    fun waste(){quality=(quality-.65f).coerceAtLeast(0f)}
+    fun gainXp(amount:Int){
+        if(level>=50)return;xp+=amount
+        while(level<50&&xp>=Catalog.threshold(level)){xp-=Catalog.threshold(level);level++;val reward=Catalog.reward(level);coins+=reward;feeds+=5;val unlocks=Catalog.all.filter{it.level==level}.joinToString(", "){it.name};message="Level $level! +$reward gold, +5 food"+if(unlocks.isNotEmpty())" · $unlocks unlocked" else ""}
+        if(level==50)xp=0;save()
+    }
+    fun popMessage():String?{val m=message;message=null;return m}
+    fun clean():String{
+        advance();val reward=quality<=75f;quality=100f;for(p in activePets()){p.health=(p.health+4).coerceAtMost(100f);p.happiness=(p.happiness+5).coerceAtMost(100f);Treasury.refreshRate(p,System.currentTimeMillis())}
+        if(reward){cleaned++;coins+=15;gainXp(10)};save();return if(reward)"Tank cleaned! +15 gold, +10 XP" else "Water is clean"
+    }
+    fun rescueFood():String{if(feeds+premium>0||coins>=30)return "Buy food from the shop";feeds+=10;save();return "10 emergency servings added"}
+    fun daily():String{val today=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(java.util.Date());if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=100;feeds+=20;save();return "Daily gift: +100 gold, +20 food"}
+    private fun seedMaster(){
+        if(!master)return
+        level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
+        pets.clear();inventory.clear();placements.clear();gear.clear();gearPositions.clear();seen.clear();seenRarities.clear();discovered.clear();claimed.clear();drops.clear();ownedBackgrounds.clear();nextId=1
+        eaten=0;purchases=0;placed=0;cleaned=0;collected=0;lastDaily="";message=null
+        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true
+        val now=System.currentTimeMillis();simulatedAt=now
+        for(k in Catalog.fish.indices)for(r in Rarity.values())createPet(k,r,k==0,now)
+        for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)}
+        ensureGearPositions();lampOn=false;autoOn=false;collectorOn=false
+        ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});backgroundId=Catalog.DEFAULT_BACKGROUND
+    }
+    fun resetMaster():Boolean{if(!master||readOnly)return false;seedMaster();save();return true}
+    fun masterSpawn(kind:Int,rarity:Rarity):String{
+        if(!master||readOnly)return "Master Mode only"
+        if(kind !in Catalog.fish.indices)return "Unknown species"
+        if(activePets().size>=capacity())return "Tank full; store some fish first"
+        if(pets.size>=500)return "Collection full"
+        val p=createPet(kind,rarity,true);save();return "${rarity.label} ${Catalog.fish[kind].name} #${p.id} added"
+    }
+    fun masterCompare(kind:Int):String{
+        if(!master||readOnly||kind !in Catalog.fish.indices)return "Master Mode only"
+        advance();for(p in activePets()){p.active=false;p.nextGold=0}
+        for(r in Rarity.values()){val p=pets.firstOrNull{it.kind==kind&&it.rarity==r} ?: createPet(kind,r,false);p.active=true;p.hunger=55f;p.health=100f;p.nextGold=Treasury.firstDrop(System.currentTimeMillis(),p.id)}
+        save();return "All five variants of ${Catalog.fish[kind].name} in tank"
+    }
+    fun masterClearTank(){if(!master||readOnly)return;advance();for(p in activePets()){p.active=false;p.nextGold=0L};save()}
+    fun masterToggleGear(id:String):String{
+        if(!master||readOnly||Catalog.get(id)?.group!="Gear")return "Master Mode only"
+        advance()
+        if(id in gear){gear.remove(id);gearPositions.remove(id);save();return "${Catalog.get(id)?.name} uninstalled"}
+        gear.add(id);gearPositions[id]=defaultGear(id);save();return "${Catalog.get(id)?.name} installed"
+    }
+    fun masterRestock(){if(!master||readOnly)return;for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)};ensureGearPositions();ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});save()}
+    fun masterGold():String{
+        if(!master||readOnly)return "Master Mode only";if(activePets().isEmpty())return "Add fish first"
+        advance();val now=System.currentTimeMillis()
+        for(p in activePets()){if(drops.size>=goldLimit())break;val made=now-p.id%500L;val d=GoldDrop(p.id,made,made+goldHours()*Treasury.HOUR,p.rarity.gold,Treasury.slot(p.id,made),p.rarity);if(drops.none{it.key==d.key})drops.add(d)}
+        save();return "Test gold drops added"
+    }
+    fun masterHealth(healthy:Boolean){if(!master||readOnly)return;advance();quality=if(healthy)100f else 20f;activePets().forEach{it.health=if(healthy)100f else 35f;it.hunger=if(healthy)5f else 95f;it.happiness=if(healthy)100f else 20f};refreshProduction();save()}
+    fun masterAdvance(hours:Int):String{
+        if(!master||readOnly)return "Master Mode only"
+        val now=System.currentTimeMillis();advance(now);val offset=hours.coerceIn(1,72)*Treasury.HOUR
+        simulatedAt=now-offset;for(p in activePets())p.nextGold-=offset
+        val older=drops.map{it.copy(made=it.made-offset,expires=it.expires-offset)};drops.clear();drops.addAll(older)
+        advance(now);save();return "Simulated $hours hours"
+    }
+    fun awards()=listOf(
+        Award("first","First Companion","Buy a fish",1,purchases,100),Award("feeder","Master Feeder","Feed 100 individual bites",100,eaten,300),
+        Award("collector","Fish Collector","Discover 10 species",10,seen.size,1000),Award("decorator","Aquascape Artist","Place 10 decorations",10,placed,500),
+        Award("clean","Crystal Clear","Clean dirty water 5 times",5,cleaned,750),Award("master","Master Aquarist","Reach level 50",50,level,10000),
+        Award("goldhunt","Gold Hunter","Collect 100 gold drops",100,collected,300),
+        Award("rare","Lucky Aquarist","Discover a rare, epic or legendary fish",1,if(seenRarities.any{it in listOf("RARE","EPIC","LEGENDARY")})1 else 0,250),
+        Award("legend","Legendary Discovery","Discover a legendary fish",1,if("LEGENDARY" in seenRarities)1 else 0,1500),
+        Award("tiers","Master Collector","Discover all five rarity tiers",5,seenRarities.size,1000),
+        Award("goldtank","Golden Aquarium","Own 5 legendary fish",5,pets.count{it.rarity==Rarity.LEGENDARY},3000),
+        Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,500),
+        Award("scenic","Aquascape Explorer","Own 4 different aquarium backgrounds",4,ownedBackgrounds.size,500),
+        Award("scenicmaster","Master of Habitats","Own every aquarium background",Catalog.backgrounds.size,ownedBackgrounds.size,2500),
+        Award("variantmaster","Living Encyclopedia","Discover all 70 fish variants",Catalog.fish.size*Rarity.values().size,discovered.size,10000)
+    )+Catalog.fish.indices.map{k->Award("variant_$k","${Catalog.fish[k].name} collection","Discover all 5 rarities of this species",5,discoveredCount(k),300+Catalog.fish[k].level*20)}
+    fun claim(a:Award):String{val n=awards().firstOrNull{it.id==a.id} ?: return "Not found";if(n.id in claimed||n.progress<n.target)return "Not available";claimed.add(n.id);coins+=n.reward;save();return "+${n.reward} gold!"}
+}
