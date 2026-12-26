@@ -29,10 +29,16 @@ class DetailedArt(private val context:Context?=null) {
     }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     // Cached, subtle water tint: no per-fish bitmap copies, blur or new layers.
-    private val depthFilters=Array<ColorFilter?>(9){i->
+    private val depthFilters=Array<ColorFilter?>(9*6){i->
+        val depth=i%9;val condition=i/9
         if(i==0)null else {
-            val t=i/8f*.18f;val a=1f-t
-            ColorMatrixColorFilter(floatArrayOf(a,0f,0f,0f,39f*t,0f,a,0f,0f,111f*t,0f,0f,a,0f,126f*t,0f,0f,0f,1f,0f))
+            val t=depth/8f*.18f;val shade=condition/5f*.62f;val a=(1f-t)*(1f-shade)
+            val gray=(1f-t)*shade*.55f
+            ColorMatrixColorFilter(floatArrayOf(
+                a+gray*.213f,gray*.715f,gray*.072f,0f,39f*t+72f*shade*.35f,
+                gray*.213f,a+gray*.715f,gray*.072f,0f,111f*t+86f*shade*.35f,
+                gray*.213f,gray*.715f,a+gray*.072f,0f,126f*t+87f*shade*.35f,
+                0f,0f,0f,1f,0f))
         }
     }
     private val vertices=FloatArray((COLS+1)*(ROWS+1)*2)
@@ -130,7 +136,7 @@ class DetailedArt(private val context:Context?=null) {
         val c=Canvas(out);c.translate(WALL_PIXELS*.5f,WALL_PIXELS*.5f);c.scale(WALL_PIXELS/(EDGE*2),WALL_PIXELS/(EDGE*2))
         mesh(c,b,k,frame*2f*PI.toFloat()/WALL_FRAMES,rarity,true);wallSprites.put(key,out);return out
     }
-    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f){
+    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null){
         val key="fish:$k:${rarity.ordinal}"
         // Original transparent 320px sprite replaces the procedural painting.
         // No runtime rarity tint: all five variants are individually illustrated.
@@ -143,11 +149,19 @@ class DetailedArt(private val context:Context?=null) {
             c.scale(size/100f,size/100f*.43f);c.rotate(tilt)
         }else if(k==13){c.rotate(tilt);c.scale(size/100f,size/100f)}
         else{c.rotate(tilt);c.scale(size/100f*face,size/100f)}
-        val filter=depthFilters[(depthHaze.coerceIn(0f,1f)*8f).roundToInt()]
+        val filter=depthFilters[(condition.coerceIn(0f,1f)*5f).roundToInt()*9+(depthHaze.coerceIn(0f,1f)*8f).roundToInt()]
         if(wallpaper){
             val frame=wallFrame(b,k,rarity,phase)
             use(Color.WHITE);p.colorFilter=filter;c.drawBitmap(frame,null,RectF(-EDGE,-EDGE,EDGE,EDGE),p);p.colorFilter=null
         }else mesh(c,b,k,phase,rarity,filter=filter)
+        // A few visible signs on the creature itself, not floating warning labels.
+        if(illness==Illness.WHITE_SPOT){
+            val cx=when(k){8->0f;13,12->0f;else->22f}
+            for(i in 0..4){
+                val xx=cx+((i*13)%21-10)*(if(k==8).40f else 1f);val yy=((i*17)%19-9).toFloat()
+                circle(c,xx,yy,1.9f,0xe5f3eee1.toInt())
+            }
+        }
         if(effects&&rarity.ordinal>=3){
             val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)3 else 1
             for(i in 0 until n){

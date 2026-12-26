@@ -22,6 +22,11 @@ object Catalog {
     val other=listOf(
         Item("food","Basic Flakes ×20","Food",1,30,"Common","Four flakes per serving."),
         Item("premium","Premium Pellets ×20","Food",9,80,"Rare","More XP and improved fullness."),
+        Item("med_parasite","Parasite Treatment","Medicine",1,80,"Common","Game treatment for White Spot. One 6-hour course."),
+        Item("med_fin","Fin Recovery","Medicine",1,120,"Common","Game treatment for Fin Rot. One 6-hour course."),
+        Item("med_gill","Gill Treatment","Medicine",1,100,"Common","Game treatment for Gill Stress. One 6-hour course."),
+        Item("med_recovery","Recovery Medicine","Medicine",1,150,"Common","Game treatment for Infection. One 6-hour course."),
+        Item("med_digestive","Digestive Treatment","Medicine",1,60,"Common","Game treatment for Digestive Disorder. One 6-hour course."),
         Item("plant","Anubias","Decor",3,100,"Common","Realistic leaves; small fish swim among them."),
         Item("wood","Bonsai Driftwood","Decor",5,250,"Uncommon","Natural branches where seahorses can rest."),
         Item("cave","Stone Cave","Decor",7,150,"Common","A mossy shelter where small fish and shrimp rest."),

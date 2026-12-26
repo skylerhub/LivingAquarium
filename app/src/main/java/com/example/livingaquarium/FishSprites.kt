@@ -38,7 +38,7 @@ object FishSprites {
                 inScaled=false;inPreferredConfig=Bitmap.Config.ARGB_8888
             })?.also{atlases.put(id,it)} ?: return null
             if(atlas.width!=TILE*5||atlas.height!=TILE)return null
-            Bitmap.createBitmap(atlas,rarity.ordinal*TILE,0,TILE,TILE)
+            OpaqueArtwork.strengthen(Bitmap.createBitmap(atlas,rarity.ordinal*TILE,0,TILE,TILE),kind)
         }catch(_:Exception){null}
     }
 }

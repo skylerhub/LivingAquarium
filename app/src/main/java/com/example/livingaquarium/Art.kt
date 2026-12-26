@@ -50,14 +50,14 @@ class Art(private val context:Context?=null) {
             else->return null
         }
         decorCache.get(res)?.let{return it}
-        return try{BitmapFactory.decodeResource(ctx.resources,res,BitmapFactory.Options().apply{inScaled=false})?.also{decorCache.put(res,it)}}catch(_:Exception){null}
+        return try{BitmapFactory.decodeResource(ctx.resources,res,BitmapFactory.Options().apply{inScaled=false})?.let{OpaqueArtwork.strengthen(it)}?.also{decorCache.put(res,it)}}catch(_:Exception){null}
     }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private fun fill(c:Int){p.shader=null;p.color=c;p.style=Paint.Style.FILL}
     private fun gradient(x1:Float,y1:Float,x2:Float,y2:Float,colors:IntArray){fill(colors[0]);p.shader=LinearGradient(x1,y1,x2,y2,colors,null,Shader.TileMode.CLAMP)}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt(context)
-    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze)
+    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness)
     fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false){
         val sprite=decorImage(id)
         if(sprite==null){detailed.objectArt(c,id,x,y,size,t,still);return}
@@ -71,6 +71,13 @@ class Art(private val context:Context?=null) {
             val layer=if(hidden){val mask=Paint(Paint.ANTI_ALIAS_FLAG);mask.colorFilter=PorterDuffColorFilter(0xff081e2f.toInt(),PorterDuff.Mode.SRC_IN);c.saveLayer(0f,0f,w,h,mask)}else -1
             fish(c,k,w*.56f,h*.52f,min(w*.60f,h*(if(k==8).64f else .72f)),phase,rarity=rarity,effects=!hidden)
             if(layer>=0)c.restoreToCount(layer)
+        }else if(Catalog.get(id)?.group=="Medicine"){
+            val center=w*.5f;val y=h*.52f;val r=min(w,h)*.23f
+            val accent=when(id){"med_parasite"->0xff72cbb8.toInt();"med_fin"->0xff9c9ce1.toInt();"med_gill"->0xff75bde9.toInt();"med_recovery"->0xffe5b277.toInt();else->0xff95c781.toInt()}
+            fill(0xff284553.toInt());c.drawRoundRect(center-r*.68f,y-r*1.34f,center+r*.68f,y-r*.85f,r*.12f,r*.12f,p)
+            gradient(center-r,y,center+r,y,intArrayOf(0xff46616c.toInt(),0xffc4d9d3.toInt(),0xff749c9f.toInt()));c.drawRoundRect(center-r,y-r,center+r,y+r*1.45f,r*.25f,r*.25f,p);p.shader=null
+            fill(accent);c.drawRoundRect(center-r*.86f,y-r*.38f,center+r*.86f,y+r*.85f,r*.12f,r*.12f,p)
+            fill(0xff12383f.toInt());c.drawRoundRect(center-r*.11f,y-r*.13f,center+r*.11f,y+r*.62f,r*.05f,r*.05f,p);c.drawRoundRect(center-r*.38f,y+r*.13f,center+r*.38f,y+r*.35f,r*.05f,r*.05f,p)
         }else decor(c,id,w*.5f,h*.55f,min(w*.63f,h*.66f))
     }
     fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String,lights:Boolean=true):Bitmap {

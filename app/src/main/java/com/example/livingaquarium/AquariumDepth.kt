@@ -19,33 +19,35 @@ object AquariumDepth {
     }
     fun ease(z:Float,goal:Float,dt:Float,rate:Float=.48f):Float =
         (z+(goal-z)*(1f-exp(-dt*rate))).coerceIn(MIN,MAX)
-    data class Body(val hx:Float,val hy:Float)
+    data class Body(val hx:Float,val hy:Float,val large:Boolean=false)
     // Conservative body envelope, including fins/turning and the horizontal substrate pose.
     fun body(kind:Int,size:Float,z:Float):Body {
         val s=size*scale(z)
         return when(kind){
-            12->Body(s*.86f,s*.39f)
-            8->Body(s*.48f,s*.87f)
-            13->Body(s*.70f,s*.88f)
-            0,7->Body(s*.88f,s*.46f)
-            else->Body(s*.87f,s*.74f)
+            12->Body(s*.92f,s*.43f)
+            8->Body(s*.52f,s*.92f,true)
+            13->Body(s*.76f,s*.94f,true)
+            0,7->Body(s*.92f,s*.52f)
+            1->Body(s*.93f,s*.76f)
+            2->Body(s*.94f,s*.94f,true)
+            else->Body(s*.93f,s*.93f,true)
         }
     }
-    data class Solid(val index:Int,val z:Float,val box:DecorGeometry.Box)
+    data class Solid(val index:Int,val z:Float,val box:DecorGeometry.Box,val strict:Boolean=false,val largeOnly:Boolean=false)
     fun overlaps(x:Float,y:Float,b:Body,solid:Solid,pad:Float=.008f):Boolean {
         val a=solid.box
         return x+b.hx+pad>a.left&&x-b.hx-pad<a.right&&y+b.hy+pad>a.top&&y-b.hy-pad<a.bottom
     }
     fun sameDepth(z:Float,solid:Solid)=abs(z-solid.z)<BAND
     fun blocked(x:Float,y:Float,z:Float,b:Body,solids:List<Solid>,exclude:Int=Int.MIN_VALUE):Solid? =
-        solids.firstOrNull{it.index!=exclude&&sameDepth(z,it)&&overlaps(x,y,b,it)}
+        solids.firstOrNull{it.index!=exclude&&(it.strict||(it.largeOnly&&b.large)||sameDepth(z,it))&&overlaps(x,y,b,it)}
     fun side(z:Float,s:Solid)=if(z<s.z)(s.z-BAND-.035f).coerceAtLeast(MIN) else (s.z+BAND+.035f).coerceAtMost(MAX)
     // Do not cross a solid's depth while the projected fish overlaps its footprint.
     // A fish already in a collision (e.g. after the user moved a decoration) can escape.
     fun safeGoal(x:Float,y:Float,z:Float,goal:Float,b:Body,solids:List<Solid>,exclude:Int=Int.MIN_VALUE):Float {
         var result=goal
         for(s in solids){
-            if(s.index==exclude||!overlaps(x,y,b,s))continue
+            if(s.index==exclude||s.strict||(s.largeOnly&&b.large)||!overlaps(x,y,b,s))continue
             val boundary=side(z,s)
             if(z<s.z&&result>s.z-BAND)result=min(result,boundary)
             else if(z>=s.z&&result<s.z+BAND)result=max(result,boundary)
