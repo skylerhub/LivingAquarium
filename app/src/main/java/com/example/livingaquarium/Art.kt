@@ -11,11 +11,19 @@ class Art {
     private fun gradient(x1:Float,y1:Float,x2:Float,y2:Float,colors:IntArray){fill(colors[0]);p.shader=LinearGradient(x1,y1,x2,y2,colors,null,Shader.TileMode.CLAMP)}
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt()
-    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity)
+    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects)
     fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f)=detailed.objectArt(c,id,x,y,size,t)
-    fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON){gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p);val k=id.toIntOrNull();if(k!=null&&k in Catalog.fish.indices)fish(c,k,w*.56f,h*.52f,min(w*.63f,h*.74f),.7f,rarity=rarity)else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))}
-    fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String):Bitmap {
-        return if(id==Catalog.DEFAULT_BACKGROUND)background(w,h,night,wallpaper) else SceneArt().render(w,h,id,night,wallpaper)
+    fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON,phase:Float=.7f,hidden:Boolean=false){
+        gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p)
+        val k=id.toIntOrNull()
+        if(k!=null&&k in Catalog.fish.indices){
+            val layer=if(hidden){val mask=Paint(Paint.ANTI_ALIAS_FLAG);mask.colorFilter=PorterDuffColorFilter(0xff081e2f.toInt(),PorterDuff.Mode.SRC_IN);c.saveLayer(0f,0f,w,h,mask)}else -1
+            fish(c,k,w*.56f,h*.52f,min(w*.60f,h*.72f),phase,rarity=rarity,effects=!hidden)
+            if(layer>=0)c.restoreToCount(layer)
+        }else decor(c,id,w*.5f,h*.55f,min(w*.70f,h*.77f))
+    }
+    fun sceneBitmap(w:Int,h:Int,night:Boolean,wallpaper:Boolean,id:String,lights:Boolean=true):Bitmap {
+        return if(id==Catalog.DEFAULT_BACKGROUND)background(w,h,night,wallpaper,lights) else SceneArt().render(w,h,id,night,wallpaper,lights)
     }
     fun scenePreview(w:Int,h:Int,id:String):Bitmap{
         val b=sceneBitmap(w,h,false,false,id)
@@ -26,11 +34,11 @@ class Art {
         }
         return b
     }
-    fun background(w:Int,h:Int,night:Boolean,wallpaper:Boolean=false):Bitmap {
+    fun background(w:Int,h:Int,night:Boolean,wallpaper:Boolean=false,lights:Boolean=true):Bitmap {
         val b=Bitmap.createBitmap(w.coerceAtLeast(1),h.coerceAtLeast(1),Bitmap.Config.ARGB_8888);val c=Canvas(b);val wf=w.toFloat();val hf=h.toFloat()
         gradient(0f,0f,wf*.18f,hf,if(night)intArrayOf(0xff425c91.toInt(),0xff172d56.toInt(),0xff071a32.toInt())else intArrayOf(0xff49aeb5.toInt(),0xff1c7086.toInt(),0xff0b3850.toInt(),0xff082b3d.toInt()));c.drawRect(0f,0f,wf,hf,p)
         val r=Random(22);val shift=if(wallpaper).12f else 0f
-        for(i in 0..6){
+        if(lights)for(i in 0..6){
             val x=wf*(i-1)*.19f;val ray=Path().apply{moveTo(x,0f);lineTo(x+wf*.10f,0f);lineTo(x+wf*.54f,hf*.80f);lineTo(x+wf*.36f,hf*.80f);close()}
             c.save();c.clipPath(ray);fill(0xffd9ffff.toInt());p.shader=LinearGradient(x,0f,x+wf*.12f,hf*.69f,intArrayOf(0x22ddffff,0x0cc9ffff,0x00ffffff),null,Shader.TileMode.CLAMP);c.drawRect(0f,0f,wf,hf,p);p.shader=null;c.restore()
         }

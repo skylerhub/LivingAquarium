@@ -47,7 +47,7 @@ class DetailedArt {
         val c=Canvas(b);c.translate(PIXELS*.5f,PIXELS*.5f);c.scale(PIXELS/(EDGE*2f),PIXELS/(EDGE*2f))
         render(c);sprites.put(key,b);return b
     }
-    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity){
+    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true){
         val b=cache("fish:$k:${rarity.ordinal}"){paintFish(it,k,rarity)}
         c.save();c.translate(x,y);c.rotate(tilt);c.scale(size/100f*face,size/100f)
         var n=0
@@ -63,12 +63,25 @@ class DetailedArt {
                 7->{vx=xx;vy=yy+wave*3.2f*tail}
                 else->{
                     vx=xx+cos(phase-xx*.045f)*tail*tail*3.8f
-                    vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)+sin(phase*.65f)*2f
+                    vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)*(1f+rarity.ordinal*.10f)+sin(phase*.65f)*2f
+                    val finFlex=(abs(yy)-15f).coerceAtLeast(0f)/75f
+                    vx+=sin(phase*1.75f+yy*.08f)*finFlex*(2f+rarity.ordinal*.7f)
                 }
             }
             vertices[n++]=vx;vertices[n++]=vy
         }
-        use(Color.WHITE);c.drawBitmapMesh(b,COLS,ROWS,vertices,0,null,0,p);c.restore()
+        use(Color.WHITE);c.drawBitmapMesh(b,COLS,ROWS,vertices,0,null,0,p)
+        if(effects&&rarity.ordinal>=1){
+            val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)5 else if(rarity==Rarity.EPIC)3 else 1
+            for(i in 0 until n){
+                val xx=if(rarity==Rarity.UNCOMMON)sin(phase*.55f)*19f else -37f-i*7f+sin(phase*.33f+i)*5f;val yy=if(rarity==Rarity.UNCOMMON)-5f else sin(phase*.63f+i*2f)*(12f+i*1.8f)
+                val a=(110+80f*sin(phase*.7f+i)).toInt().coerceIn(0,255)
+                val r=if(rarity==Rarity.LEGENDARY)2f else 1.4f
+                circle(c,xx,yy,r,alpha(mark,a))
+                if(rarity==Rarity.LEGENDARY){line(c,alpha(mark,a),.65f){moveTo(xx-r*2,yy);lineTo(xx+r*2,yy);moveTo(xx,yy-r*2);lineTo(xx,yy+r*2)}}
+            }
+        }
+        c.restore()
     }
     fun objectArt(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float){
         val b=cache("item:$id"){paintObject(it,id)}
@@ -91,12 +104,28 @@ class DetailedArt {
         circle(c,x+.3f,y,r*.68f,col(0xff081522));circle(c,x-r*.26f,y-r*.36f,r*.24f,Color.WHITE);circle(c,x+r*.33f,y+r*.35f,r*.10f,col(0xff9ce9ec))
     }
     private fun paintFish(c:Canvas,k:Int,rarity:Rarity){
-        val s=Catalog.fish[k];val base=when(rarity){
+        val s=Catalog.fish[k]
+        // A large-area palette change rather than the previous barely visible tint.
+        val base=when(rarity){
             Rarity.COMMON->s.color
-            Rarity.UNCOMMON->blend(s.color,col(0xff65d9a6),.38f)
-            Rarity.RARE->blend(s.color,col(0xff5ecbff),.65f)
-            Rarity.EPIC->blend(s.color,col(0xffd796ff),.73f)
-            Rarity.LEGENDARY->blend(s.color,col(0xffffd259),.85f)
+            Rarity.UNCOMMON->blend(col(0xff168e57),s.color,.12f)
+            Rarity.RARE->blend(col(0xff2457d8),s.color,.10f)
+            Rarity.EPIC->blend(col(0xff8b35c7),s.color,.12f)
+            Rarity.LEGENDARY->blend(col(0xffbc7b18),s.color,.09f)
+        }
+        val mark=when(rarity){
+            Rarity.COMMON->col(0xff93faff)
+            Rarity.UNCOMMON->col(0xffd7ff76)
+            Rarity.RARE->col(0xffdff6ff)
+            Rarity.EPIC->col(0xffffa9fc)
+            Rarity.LEGENDARY->col(0xfffff0b0)
+        }
+        val accent=when(rarity){
+            Rarity.COMMON->col(0xffba344e)
+            Rarity.UNCOMMON->col(0xffb5ce35)
+            Rarity.RARE->col(0xff8297ff)
+            Rarity.EPIC->col(0xffec54c5)
+            Rarity.LEGENDARY->col(0xffffc13c)
         }
         val dark=blend(base,col(0xff102f43),.72f)
         val deep=blend(base,col(0xff142435),.48f)
@@ -107,14 +136,14 @@ class DetailedArt {
         val back=when(k){4,9->-26f;3->-28f;1->-27f;11->-45f;else->-35f}
         val tail=when(k){1->-75f;2->-77f;3,4,9->-52f;11->-77f;else->-63f}
         val tH=when(k){1->31f;2->43f;3->16f;4,9->17f;5->24f;6->23f;10->24f;11->27f;else->15f}
-        val fin=when(k){0->blend(base,col(0xffa4eeed),.5f);5->col(0xfff39b48);6->col(0xfff4d557);11->col(0xffa5d9f2);else->base}
+        val fin=if(rarity!=Rarity.COMMON)blend(base,mark,.33f) else when(k){0->blend(base,col(0xffa4eeed),.5f);5->col(0xfff39b48);6->col(0xfff4d557);11->col(0xffa5d9f2);else->base}
         val finDark=blend(fin,col(0xff203d54),.55f)
         val finLight=blend(fin,Color.WHITE,.53f)
-        val tailHeight=tH*(1f+rarity.ordinal*.055f)
+        val tailHeight=tH*(1f+rarity.ordinal*.085f)
         // Distinct forked, rounded and flowing caudal fins, all painted with translucent rays.
         val tailPath=shape{
             moveTo(back+4f,0f);cubicTo(back-10,-7f,tail+7f,-tailHeight,tail,-tailHeight)
-            if(k==0||k==6||k==11){quadTo(tail+8f,-tailHeight*.45f,tail+19f,0f);quadTo(tail+8f,tailHeight*.45f,tail,tailHeight)}
+            if(k==0||k==6||k==11){quadTo(tail+8f,-tailHeight*.45f,tail+19f-rarity.ordinal*2f,0f);quadTo(tail+8f,tailHeight*.45f,tail,tailHeight)}
             else if(k==1||k==2){cubicTo(tail-11f,-tailHeight*.7f,tail-12f,tailHeight*.45f,tail,tailHeight)}
             else{quadTo(tail-7f,0f,tail,tailHeight)}
             cubicTo(tail+12f,tailHeight*.86f,back-9f,6f,back+4f,0f);close()
@@ -122,10 +151,14 @@ class DetailedArt {
         shade(c,tailPath,back,0f,tail,0f,finDark,alpha(fin,235),alpha(finLight,205))
         c.save();c.clipPath(tailPath)
         for(i in 0..16){val yy=(i-8)*tailHeight/8f;line(c,alpha(if(i%3==0)finLight else finDark,if(i%3==0)165 else 82),if(i%3==0).85f else .55f){moveTo(back,0f);quadTo((back+tail)*.5f,yy*.43f,tail-5f,yy)}}
+        if(rarity.ordinal>=2){
+            line(c,alpha(mark,220),2.0f){moveTo(tail+8f,-tailHeight);quadTo(tail-4f,0f,tail+8f,tailHeight)}
+            for(i in 0..4){val yy=(i-2)*tailHeight*.34f;circle(c,tail+8f,yy,2.0f,alpha(mark,215))}
+        }
         if(k==1||k==2){for(i in 0..9){val yy=(i-4.5f)*tailHeight*.19f;oval(c,tail+6f,yy-2.1f,tail+10.8f,yy+2.1f,alpha(dark,125))}}
         c.restore()
         // Dorsal and ventral fins have species-specific profiles.
-        val top=when(k){3->-67f;2->-42f;10->-63f;4,9->-44f;6->-40f;11->-29f;else->-h-10}
+        val top=(when(k){3->-67f;2->-42f;10->-63f;4,9->-44f;6->-40f;11->-29f;else->-h-10})-rarity.ordinal*1.6f
         val dorsal=shape{
             moveTo(back+2,-h*.32f)
             if(k==3){cubicTo(-25f,-h,-10f,top,-5f,top);quadTo(6f,top*.70f,15f,-h*.79f)}
@@ -137,7 +170,7 @@ class DetailedArt {
         c.save();c.clipPath(dorsal)
         for(i in 0..16){val xx=back+i*(nose-back)/16f;line(c,alpha(finLight,128),.72f){moveTo(xx,-h*.55f);lineTo(xx-11f,top-2f)}}
         c.restore()
-        val bottom=when(k){3->64f;2->45f;4,9->42f;10->38f;else->h+12f}
+        val bottom=(when(k){3->64f;2->45f;4,9->42f;10->38f;else->h+12f})+rarity.ordinal*1.5f
         val anal=shape{
             moveTo(back+2,h*.33f);cubicTo(back-2f,bottom*.8f,-7f,bottom,-2f,bottom);quadTo(12f,bottom*.63f,20f,h*.55f);close()
         }
@@ -146,7 +179,7 @@ class DetailedArt {
         if(k==3||k==2){line(c,alpha(finLight,220),1.6f){moveTo(16f,h*.56f);quadTo(5f,h+17f,-2f,bottom+9f);moveTo(12f,h*.6f);quadTo(17f,h+13f,10f,bottom+5f)}}
         if(k==10){ // Broad radial pectoral fans behind body.
             for(i in 0..10){val a=(-1.13f+i*.23f);val ex=-13+sin(a)*55f;val ey=10+cos(a)*47f
-                line(c,col(0xfff5d4b0),4.4f){moveTo(13f,4f);quadTo(ex*.45f,ey*.65f,ex,ey)}
+                line(c,if(rarity==Rarity.COMMON)col(0xfff5d4b0) else mark,4.4f){moveTo(13f,4f);quadTo(ex*.45f,ey*.65f,ex,ey)}
                 line(c,alpha(dark,215),1.8f){moveTo(13f,4f);quadTo(ex*.45f,ey*.65f,ex,ey)}
             }
         }
@@ -168,10 +201,10 @@ class DetailedArt {
         }
         when(k){
             0->{
-                draw(c,col(0xffba344e)){moveTo(back,1f);lineTo(24f,4f);quadTo(7f,h+1f,back,h+1f);close()}
-                line(c,col(0xff0d678d),5.7f){moveTo(back+2,-2f);quadTo(2f,-8f,nose-6,-4f)}
-                line(c,col(0xff93faff),2.7f){moveTo(back+2,-2.5f);quadTo(2f,-8.8f,nose-6,-4.5f)}
-                line(c,col(0xfff0ffff),.8f){moveTo(back+4,-3.4f);quadTo(2f,-10f,nose-7,-5.5f)}
+                draw(c,accent){moveTo(back,1f);lineTo(24f,4f);quadTo(7f,h+1f,back,h+1f);close()}
+                line(c,if(rarity==Rarity.COMMON)col(0xff0d678d) else dark,5.7f){moveTo(back+2,-2f);quadTo(2f,-8f,nose-6,-4f)}
+                line(c,mark,if(rarity==Rarity.COMMON)2.7f else 4f){moveTo(back+2,-2.5f);quadTo(2f,-8.8f,nose-6,-4.5f)}
+                line(c,blend(mark,Color.WHITE,.6f),.8f){moveTo(back+4,-3.4f);quadTo(2f,-10f,nose-7,-5.5f)}
             }
             1->{for(i in 0..11){val xx=-22f+i*4.4f;val yy=sin(i*1.8f)*h*.5f;oval(c,xx-2.1f,yy-1.2f,xx+2.1f,yy+1.2f,alpha(bright,190))}}
             2->{for(i in 0..7){val yy=-h+i*h*.28f;line(c,alpha(bright,115),1.0f){moveTo(back+3,yy*.7f);quadTo(-3f,yy-3f,nose-14f,yy*.8f)}}}
@@ -181,24 +214,34 @@ class DetailedArt {
                     val wide=if(k==5)5.8f else if(k==3)3f else 4.2f
                     val stripe=shape{moveTo(xx-wide,-h-4);quadTo(xx+6f,0f,xx-wide-3f,h+5);lineTo(xx+wide,h+5);quadTo(xx+wide+7,0f,xx+wide,-h-4);close()}
                     if(k==5){use(col(0xff30273a));p.style=Paint.Style.STROKE;p.strokeWidth=2.3f;c.drawPath(stripe,p);p.style=Paint.Style.FILL}
-                    shade(c,stripe,0f,-h,0f,h,if(k==3)col(0xff183b4b)else col(0xffc3c3b9),if(k==3)col(0xff3c6171)else col(0xfffff7e4),if(k==3)col(0xff526578)else col(0xffb0c0be))
+                    if(rarity!=Rarity.COMMON)shade(c,stripe,0f,-h,0f,h,deep,mark,accent) else shade(c,stripe,0f,-h,0f,h,if(k==3)col(0xff183b4b)else col(0xffc3c3b9),if(k==3)col(0xff3c6171)else col(0xfffff7e4),if(k==3)col(0xff526578)else col(0xffb0c0be))
                 }
             }
             4,9->{
-                for(i in 0..9){val yy=-h+i*h*.23f;line(c,alpha(if(k==9)col(0xff49b8c6)else col(0xfffbc0a1),150),1.4f){moveTo(back-1,yy);cubicTo(-12f,yy+8f,9f,yy-8f,nose,yy+2f)}}
+                for(i in 0..9){val yy=-h+i*h*.23f;line(c,alpha(if(rarity!=Rarity.COMMON)mark else if(k==9)col(0xff49b8c6)else col(0xfffbc0a1),190),1.4f){moveTo(back-1,yy);cubicTo(-12f,yy+8f,9f,yy-8f,nose,yy+2f)}}
                 line(c,alpha(dark,105),6f){moveTo(28f,-h);quadTo(21f,0f,25f,h)}
             }
             6->{
-                draw(c,col(0xff112d58)){moveTo(back,-h*.73f);cubicTo(-2f,-h,28f,-h,32f,-5f);quadTo(9f,-14f,-8f,-5f);quadTo(-27f,11f,-11f,h+2f);lineTo(back,h+3f);close()}
-                line(c,alpha(col(0xffa3e5ff),150),1.6f){moveTo(-20f,-11f);quadTo(5f,-22f,24f,-12f)}
+                draw(c,if(rarity==Rarity.COMMON)col(0xff112d58) else dark){moveTo(back,-h*.73f);cubicTo(-2f,-h,28f,-h,32f,-5f);quadTo(9f,-14f,-8f,-5f);quadTo(-27f,11f,-11f,h+2f);lineTo(back,h+3f);close()}
+                line(c,alpha(mark,180),1.6f){moveTo(-20f,-11f);quadTo(5f,-22f,24f,-12f)}
             }
             11->{
-                draw(c,col(0xffe5efea)){moveTo(back,-h);quadTo(-6f,-10f,-9f,5f);quadTo(-10f,h+2f,8f,h+3f);quadTo(3f,-12f,22f,-h);close()}
-                draw(c,col(0xffb6e4ed)){moveTo(33f,-h);quadTo(22f,-2f,45f,5f);lineTo(nose+4,h+1f);lineTo(nose+4,-h);close()}
+                draw(c,if(rarity==Rarity.COMMON)col(0xffe5efea) else mark){moveTo(back,-h);quadTo(-6f,-10f,-9f,5f);quadTo(-10f,h+2f,8f,h+3f);quadTo(3f,-12f,22f,-h);close()}
+                draw(c,if(rarity==Rarity.COMMON)col(0xffb6e4ed) else accent){moveTo(33f,-h);quadTo(22f,-2f,45f,5f);lineTo(nose+4,h+1f);lineTo(nose+4,-h);close()}
             }
         }
         use(Color.WHITE);p.shader=RadialGradient(nose*.18f,-h*.36f,h*1.5f,intArrayOf(0x65ffffff,0x10ffffff,0x00ffffff),null,Shader.TileMode.CLAMP);c.drawPath(body,p);p.shader=null
         line(c,alpha(bright,160),1.0f){moveTo(back+7,-h*.22f);quadTo(4f,-h*.93f,nose-13,-h*.51f)}
+        // Broad, deliberate rarity signatures survive even the smallest in-tank sprite.
+        when(rarity){
+            Rarity.UNCOMMON->for(i in 0..3){val xx=back+12f+i*13f;circle(c,xx,-h*.35f,2.4f,mark)}
+            Rarity.RARE->line(c,mark,2.1f){moveTo(back+5,h*.25f);quadTo(0f,h*.72f,nose-11,h*.32f)}
+            Rarity.EPIC->for(i in 0..4){val xx=back+8+i*11f;draw(c,mark){moveTo(xx,-h*.65f);lineTo(xx+4f,-h*.15f);lineTo(xx,-h*.01f);lineTo(xx-4f,-h*.15f);close()}}
+            Rarity.LEGENDARY->{line(c,mark,2.4f){moveTo(back+3,-h*.38f);quadTo(4f,-h*.85f,nose-10,-h*.34f)}
+                line(c,mark,1.7f){moveTo(back+4,h*.35f);quadTo(4f,h*.85f,nose-10,h*.30f)}
+                for(i in 0..3){val xx=back+10+i*13f;circle(c,xx,h*.08f,2.2f,mark)}}
+            else->Unit
+        }
         if(rarity.ordinal>=1){
             val r=Random(52+k*31)
             for(i in 0 until (8+rarity.ordinal*9)){
@@ -272,7 +315,16 @@ class DetailedArt {
                 for(i in 0..3)ovalShade(c,-19f+i*11f,-14f,-11f+i*11f,-4f,alpha(bright,180),alpha(base,128))
             }
         }
-        if(rarity.ordinal>=2){val rnd=Random(k*31);for(i in 0..10){val a=i*PI/5;val rr=24f+rnd.nextFloat()*9f;circle(c,cos(a).toFloat()*rr,sin(a).toFloat()*rr,1.2f,alpha(rarity.tint,210))}}
+        if(rarity.ordinal>=1){
+            val mark=when(rarity){Rarity.UNCOMMON->col(0xffe0ff9c);Rarity.RARE->col(0xffd5efff);Rarity.EPIC->col(0xffffa5ef);else->col(0xffffe79c)}
+            when(k){
+                7->for(i in 0..5){val xx=34-i*10f;val yy=-15f+i*i*.67f;line(c,mark,2.1f){moveTo(xx-5,yy-7);quadTo(xx-9,yy,xx-5,yy+6)}}
+                8->for(i in 0..5){val yy=-26f+i*6.3f;line(c,mark,1.8f){moveTo(-18f,yy);quadTo(-5f,yy+4f,9f,yy)}}
+                12->for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 2..6){val rr=j*6f;circle(c,cos(a).toFloat()*rr,sin(a).toFloat()*rr,2.6f,mark)}}
+                13->{line(c,mark,2.8f){moveTo(-47f,3f);quadTo(0f,23f,47f,3f)}
+                    for(i in 0..5)circle(c,-25+i*10f,-19f+abs(i-2.5f)*3f,2.5f,mark)}
+            }
+        }
     }
 
     private fun stone(c:Canvas,x:Float,y:Float,w:Float,h:Float,tone:Int,seed:Int){

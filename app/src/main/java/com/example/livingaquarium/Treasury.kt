@@ -16,7 +16,7 @@ enum class Rarity(val label:String,val minutes:Int,val gold:Int,val tint:Int) {
 }
 data class Pet(val id:Long,val kind:Int,val rarity:Rarity,val born:Long,var active:Boolean,
                var hunger:Float=55f,var health:Float=100f,var happiness:Float=80f,var growth:Float=0f,
-               var nextGold:Long=0L,var period:Long=0L)
+               var nextGold:Long=0L,var period:Long=0L,var nickname:String="")
 data class GoldDrop(val fishId:Long,val made:Long,val expires:Long,val amount:Int,val slot:Int,val rarity:Rarity) {
     val key:String get()="$fishId:$made"
 }

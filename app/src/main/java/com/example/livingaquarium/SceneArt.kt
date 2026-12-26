@@ -28,7 +28,7 @@ class SceneArt {
         else->Palette("#C8B77D","#697F72","#253D48","#B99A61","#67553D","#445757","#FFE6AB")
     }
 
-    fun render(width:Int,height:Int,id:String,night:Boolean,wallpaper:Boolean):Bitmap{
+    fun render(width:Int,height:Int,id:String,night:Boolean,wallpaper:Boolean,lights:Boolean=true):Bitmap{
         val bitmap=Bitmap.createBitmap(width.coerceAtLeast(1),height.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
         val c=Canvas(bitmap);c.save();c.scale(width/W,height/H)
         val pal=palette(id);val floor=if(wallpaper)624f else 720f
@@ -37,7 +37,7 @@ class SceneArt {
         // Broad atmospheric glow rather than solid light bands.
         fill(Color.WHITE);paint.shader=RadialGradient(175f,0f,510f,intArrayOf(Color.argb(70,Color.red(col(pal.glow)),Color.green(col(pal.glow)),Color.blue(col(pal.glow))),0x00ffffff),null,Shader.TileMode.CLAMP)
         c.drawRect(0f,0f,W,H,paint);paint.shader=null
-        rays(c,pal,if(id=="bg_abyss"||id=="bg_cave")3 else 7)
+        if(lights)rays(c,pal,if(id=="bg_abyss"||id=="bg_cave")3 else 7)
         // Distant aquatic landscape, faded into the water column, leaving the center open.
         for(i in 0 until 9){
             val x=seed.nextFloat()*W;val y=floor-28f-seed.nextFloat()*110f;val r=27f+seed.nextFloat()*60f

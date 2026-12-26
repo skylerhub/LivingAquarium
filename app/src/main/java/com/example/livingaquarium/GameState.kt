@@ -8,8 +8,14 @@ import kotlin.math.*
 data class Placement(val id:String,val x:Float,val y:Float)
 data class Award(val id:String,val name:String,val description:String,val target:Int,val progress:Int,val reward:Int)
 
-class GameState(context:Context,private val readOnly:Boolean=false) {
-    private val prefs=context.getSharedPreferences("aquarium",Context.MODE_PRIVATE)
+/** Debug-only profile selector. Release builds always use the original player save. */
+object Profiles {
+    fun active(context:Context)=BuildConfig.DEBUG&&context.getSharedPreferences("aquarium_profile",Context.MODE_PRIVATE).getBoolean("master",false)
+    fun select(context:Context,master:Boolean){context.getSharedPreferences("aquarium_profile",Context.MODE_PRIVATE).edit().putBoolean("master",BuildConfig.DEBUG&&master).apply()}
+}
+class GameState(context:Context,private val readOnly:Boolean=false,requestedMaster:Boolean=Profiles.active(context)) {
+    val master=BuildConfig.DEBUG&&requestedMaster
+    private val prefs=context.getSharedPreferences(if(master)"aquarium_master" else "aquarium",Context.MODE_PRIVATE)
     var level=1;private set
     var xp=0;private set
     var coins=150;private set
@@ -25,6 +31,27 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     val gearPositions=mutableMapOf<String,Placement>()
     val seen=mutableSetOf<String>()
     val seenRarities=mutableSetOf<String>()
+    val discovered=mutableSetOf<String>()
+    var tutorialStep=-1;private set
+    var tutorialReward=false;private set
+    var rarityEffects=true
+    var lightEffects=true
+    var bubbles=true
+    var wallpaperFps=30
+    fun variantKey(kind:Int,rarity:Rarity)="$kind:${rarity.ordinal}"
+    fun hasVariant(kind:Int,rarity:Rarity)=variantKey(kind,rarity) in discovered
+    fun discoveredCount(kind:Int)=Rarity.values().count{hasVariant(kind,it)}
+    fun petName(p:Pet)=p.nickname.ifBlank{Catalog.fish[p.kind].name}
+    fun rename(id:Long,name:String):Boolean{val p=pet(id) ?: return false;p.nickname=name.trim().replace(Regex("[\r\n\t]+")," ").take(24);save();return true}
+    fun startTutorial(){if(!master){tutorialStep=0;save()}}
+    fun skipTutorial(){tutorialStep=10;save()}
+    fun nextTutorial():String?{
+        if(master||tutorialStep !in 0..9)return null
+        tutorialStep++
+        val completed=tutorialStep==10&&!tutorialReward
+        if(completed){tutorialReward=true;coins+=100;feeds+=10}
+        save();return if(completed)"Tutorial complete! +100 gold and +10 food" else if(tutorialStep==10)"Tutorial complete!" else null
+    }
     val claimed=mutableSetOf<String>()
     val drops=mutableListOf<GoldDrop>()
     val ownedBackgrounds=mutableSetOf(Catalog.DEFAULT_BACKGROUND)
@@ -52,7 +79,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     private fun createPet(kind:Int,rarity:Rarity,active:Boolean,now:Long=System.currentTimeMillis(),oldHunger:Float=55f):Pet{
         val id=nextId++;val p=Pet(id,kind,rarity,now,active,oldHunger)
         p.period=Treasury.period(p);p.nextGold=if(active)Treasury.firstDrop(now,id) else 0
-        pets.add(p);seen.add(kind.toString());seenRarities.add(rarity.name);return p
+        pets.add(p);seen.add(kind.toString());seenRarities.add(rarity.name);discovered.add(variantKey(kind,rarity));return p
     }
     private fun strings(o:JSONObject,key:String,dest:MutableSet<String>){dest.clear();val a=o.optJSONArray(key) ?: JSONArray();for(i in 0 until min(a.length(),150))dest.add(a.optString(i))}
     fun reload(force:Boolean=false):Boolean{
@@ -62,6 +89,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         if(!force&&marker==currentJson)return false
         if(latest.isNotEmpty())try{fromJson(JSONObject(latest));currentJson=latest;return true}catch(_:Exception){}
         if(!force&&legacy.isEmpty())return false
+        if(master){seedMaster();if(!readOnly)save();return true}
         val now=System.currentTimeMillis()
         if(legacy.isNotEmpty())try{fromJson(JSONObject(legacy));currentJson=marker;if(!readOnly)save();return true}catch(_:Exception){}
         level=(prefs.getInt("xp",0)/100+1).coerceIn(1,50);xp=if(level==50)0 else prefs.getInt("xp",0)%100
@@ -75,11 +103,13 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",15).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",16).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
-        val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period))
+            .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
+            .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
+        val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
         val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
         val equipment=JSONArray();gearPositions.values.forEach{equipment.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
@@ -94,6 +124,9 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         coins=o.optInt("coins",150).coerceIn(0,100000000);feeds=o.optInt("feeds",30).coerceIn(0,1000000);premium=o.optInt("premium").coerceIn(0,1000000)
         quality=safeFloat(o.optDouble("quality",100.0),100f)
         premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn")
+        tutorialStep=o.optInt("tutorialStep",-1).coerceIn(-1,10);tutorialReward=o.optBoolean("tutorialReward")
+        rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=if(o.optInt("wallpaperFps",30)==20)20 else 30
+        strings(o,"discovered",discovered);discovered.retainAll(Catalog.fish.indices.flatMap{k->Rarity.values().map{variantKey(k,it)}}.toSet())
         strings(o,"gear",gear);gear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet());gearPositions.clear();strings(o,"seen",seen);strings(o,"rarities",seenRarities);strings(o,"claimed",claimed)
         strings(o,"backgrounds",ownedBackgrounds);ownedBackgrounds.retainAll(Catalog.backgrounds.map{it.id}.toSet());ownedBackgrounds.add(Catalog.DEFAULT_BACKGROUND)
         backgroundId=o.optString("backgroundId",Catalog.DEFAULT_BACKGROUND).takeIf{it in ownedBackgrounds} ?: Catalog.DEFAULT_BACKGROUND
@@ -105,10 +138,10 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
                 val j=a.optJSONObject(i) ?: continue;val id=j.optLong("id",-1);val k=j.optInt("kind",-1)
                 if(id<1||id>1000000000L||k !in Catalog.fish.indices||pet(id)!=null)continue
                 val active=j.optBoolean("active")&&activePets().size<30
-                val p=Pet(id,k,Rarity.from(j.optInt("rarity")),j.optLong("born",now).coerceIn(0L,now),active,safeFloat(j.optDouble("hunger",55.0),55f),safeFloat(j.optDouble("health",100.0),100f).coerceAtLeast(20f),safeFloat(j.optDouble("happy",80.0),80f),safeFloat(j.optDouble("growth",0.0),0f),j.optLong("nextGold",0L),j.optLong("period",0L))
+                val p=Pet(id,k,Rarity.from(j.optInt("rarity")),j.optLong("born",now).coerceIn(0L,now),active,safeFloat(j.optDouble("hunger",55.0),55f),safeFloat(j.optDouble("health",100.0),100f).coerceAtLeast(20f),safeFloat(j.optDouble("happy",80.0),80f),safeFloat(j.optDouble("growth",0.0),0f),j.optLong("nextGold",0L),j.optLong("period",0L),j.optString("nickname").take(24))
                 if(p.period !in Treasury.MINUTE..(2*Treasury.HOUR))p.period=Treasury.period(p)
                 if(active&&(p.nextGold<=0||p.nextGold>now+2*Treasury.HOUR))p.nextGold=Treasury.firstDrop(now,id)
-                pets.add(p);seen.add(k.toString());seenRarities.add(p.rarity.name);nextId=max(nextId,id+1)
+                pets.add(p);seen.add(k.toString());seenRarities.add(p.rarity.name);discovered.add(variantKey(k,p.rarity));nextId=max(nextId,id+1)
             }
             nextId=max(nextId,o.optLong("nextId",nextId).coerceIn(1L,1000000001L))
             val g=o.optJSONArray("drops") ?: JSONArray();val keys=mutableSetOf<String>()
@@ -138,7 +171,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     fun save(){if(readOnly)return;val j=toJson().toString();if(j!=currentJson){currentJson=j;prefs.edit().putString("state13",j).apply()}}
     fun import(text:String):Boolean{
         if(readOnly)return false
-        return try{val o=JSONObject(text);if(!o.has("level")||(!o.has("pets")&&!o.has("roster"))||!o.has("inventory"))false else{fromJson(o);advance(System.currentTimeMillis());save();true}}catch(_:Exception){false}
+        return try{val o=JSONObject(text);if(o.optBoolean("masterProfile",false)!=master||!o.has("level")||(!o.has("pets")&&!o.has("roster"))||!o.has("inventory"))false else{fromJson(o);advance(System.currentTimeMillis());save();true}}catch(_:Exception){false}
     }
 
     /** Called on the game's main thread and on independent read-only wallpaper projections.
@@ -185,13 +218,13 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     }
     fun count(id:String)=if(Catalog.get(id)?.group=="Fish")storedPets(id.toIntOrNull()).size else inventory[id] ?: 0
     fun active(id:String)=if(Catalog.get(id)?.group=="Fish")pets.count{it.active&&it.kind.toString()==id} else placements.count{it.id==id}
-    private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceAtLeast(0)}
+    private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceIn(0,999)}
     fun capacity()=max(Catalog.capacity(level),activePets().size)
     fun buy(item:Item):String{
-        advance();if(level<item.level)return "Unlocks at level ${item.level}";if(coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
+        advance();if(level<item.level)return "Unlocks at level ${item.level}";if(!master&&coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
         if(item.group=="Fish"&&pets.size>=500)return "Collection full"
         if(item.group=="Backgrounds"&&item.id in ownedBackgrounds)return "Background already owned"
-        coins-=item.price
+        if(!master)coins-=item.price
         when(item.group){
             "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
             "Food"->if(item.id=="food")feeds+=20 else premium+=20
@@ -229,8 +262,8 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     }
     private fun ensureGearPositions(){gearPositions.keys.retainAll(gear);for(id in gear)if(id !in gearPositions)gearPositions[id]=defaultGear(id)}
     fun place(id:String,x:Float,y:Float):String{
-        advance();if(count(id)<1||Catalog.get(id)?.group!="Decor")return "Not in inventory";if(placements.size>=12)return "Maximum 12 decorations"
-        change(id,-1);placements.add(position(id,x,y,false));placed++;save();return "Decoration placed"
+        advance();if((!master&&count(id)<1)||Catalog.get(id)?.group!="Decor")return "Not in inventory";if(placements.size>=12)return "Maximum 12 decorations"
+        if(!master)change(id,-1);placements.add(position(id,x,y,false));placed++;save();return "Decoration placed"
     }
     fun moveDecor(index:Int,x:Float,y:Float):Boolean{
         val d=placements.getOrNull(index) ?: return false
@@ -246,6 +279,7 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     }
     fun storeDecor(id:String):String=storeDecorAt(placements.indexOfLast{it.id==id})
     fun takeFeed():Boolean?{
+        if(master)return premiumSelected
         val usePremium=premiumSelected&&premium>0
         if(usePremium)premium-- else if(feeds>0)feeds-- else if(premium>0){premium--;save();return true}else return null
         save();return usePremium
@@ -271,6 +305,54 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
     }
     fun rescueFood():String{if(feeds+premium>0||coins>=30)return "Buy food from the shop";feeds+=10;save();return "10 emergency servings added"}
     fun daily():String{val today=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(java.util.Date());if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=100;feeds+=20;save();return "Daily gift: +100 gold, +20 food"}
+    private fun seedMaster(){
+        if(!master)return
+        level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
+        pets.clear();inventory.clear();placements.clear();gear.clear();gearPositions.clear();seen.clear();seenRarities.clear();discovered.clear();claimed.clear();drops.clear();ownedBackgrounds.clear();nextId=1
+        eaten=0;purchases=0;placed=0;cleaned=0;collected=0;lastDaily="";message=null
+        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true
+        val now=System.currentTimeMillis();simulatedAt=now
+        for(k in Catalog.fish.indices)for(r in Rarity.values())createPet(k,r,k==0,now)
+        for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)}
+        ensureGearPositions();lampOn=false;autoOn=false;collectorOn=false
+        ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});backgroundId=Catalog.DEFAULT_BACKGROUND
+    }
+    fun resetMaster():Boolean{if(!master||readOnly)return false;seedMaster();save();return true}
+    fun masterSpawn(kind:Int,rarity:Rarity):String{
+        if(!master||readOnly)return "Master Mode only"
+        if(kind !in Catalog.fish.indices)return "Unknown species"
+        if(activePets().size>=capacity())return "Tank full; store some fish first"
+        if(pets.size>=500)return "Collection full"
+        val p=createPet(kind,rarity,true);save();return "${rarity.label} ${Catalog.fish[kind].name} #${p.id} added"
+    }
+    fun masterCompare(kind:Int):String{
+        if(!master||readOnly||kind !in Catalog.fish.indices)return "Master Mode only"
+        advance();for(p in activePets()){p.active=false;p.nextGold=0}
+        for(r in Rarity.values()){val p=pets.firstOrNull{it.kind==kind&&it.rarity==r} ?: createPet(kind,r,false);p.active=true;p.hunger=55f;p.health=100f;p.nextGold=Treasury.firstDrop(System.currentTimeMillis(),p.id)}
+        save();return "All five variants of ${Catalog.fish[kind].name} in tank"
+    }
+    fun masterClearTank(){if(!master||readOnly)return;advance();for(p in activePets()){p.active=false;p.nextGold=0L};save()}
+    fun masterToggleGear(id:String):String{
+        if(!master||readOnly||Catalog.get(id)?.group!="Gear")return "Master Mode only"
+        advance()
+        if(id in gear){gear.remove(id);gearPositions.remove(id);save();return "${Catalog.get(id)?.name} uninstalled"}
+        gear.add(id);gearPositions[id]=defaultGear(id);save();return "${Catalog.get(id)?.name} installed"
+    }
+    fun masterRestock(){if(!master||readOnly)return;for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)};ensureGearPositions();ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});save()}
+    fun masterGold():String{
+        if(!master||readOnly)return "Master Mode only";if(activePets().isEmpty())return "Add fish first"
+        advance();val now=System.currentTimeMillis()
+        for(p in activePets()){if(drops.size>=goldLimit())break;val made=now-p.id%500L;val d=GoldDrop(p.id,made,made+goldHours()*Treasury.HOUR,p.rarity.gold,Treasury.slot(p.id,made),p.rarity);if(drops.none{it.key==d.key})drops.add(d)}
+        save();return "Test gold drops added"
+    }
+    fun masterHealth(healthy:Boolean){if(!master||readOnly)return;advance();quality=if(healthy)100f else 20f;activePets().forEach{it.health=if(healthy)100f else 35f;it.hunger=if(healthy)5f else 95f;it.happiness=if(healthy)100f else 20f};refreshProduction();save()}
+    fun masterAdvance(hours:Int):String{
+        if(!master||readOnly)return "Master Mode only"
+        val now=System.currentTimeMillis();advance(now);val offset=hours.coerceIn(1,72)*Treasury.HOUR
+        simulatedAt=now-offset;for(p in activePets())p.nextGold-=offset
+        val older=drops.map{it.copy(made=it.made-offset,expires=it.expires-offset)};drops.clear();drops.addAll(older)
+        advance(now);save();return "Simulated $hours hours"
+    }
     fun awards()=listOf(
         Award("first","First Companion","Buy a fish",1,purchases,100),Award("feeder","Master Feeder","Feed 100 individual bites",100,eaten,300),
         Award("collector","Fish Collector","Discover 10 species",10,seen.size,1000),Award("decorator","Aquascape Artist","Place 10 decorations",10,placed,500),
@@ -282,7 +364,8 @@ class GameState(context:Context,private val readOnly:Boolean=false) {
         Award("goldtank","Golden Aquarium","Own 5 legendary fish",5,pets.count{it.rarity==Rarity.LEGENDARY},3000),
         Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,500),
         Award("scenic","Aquascape Explorer","Own 4 different aquarium backgrounds",4,ownedBackgrounds.size,500),
-        Award("scenicmaster","Master of Habitats","Own every aquarium background",Catalog.backgrounds.size,ownedBackgrounds.size,2500)
-    )
+        Award("scenicmaster","Master of Habitats","Own every aquarium background",Catalog.backgrounds.size,ownedBackgrounds.size,2500),
+        Award("variantmaster","Living Encyclopedia","Discover all 70 fish variants",Catalog.fish.size*Rarity.values().size,discovered.size,10000)
+    )+Catalog.fish.indices.map{k->Award("variant_$k","${Catalog.fish[k].name} collection","Discover all 5 rarities of this species",5,discoveredCount(k),300+Catalog.fish[k].level*20)}
     fun claim(a:Award):String{val n=awards().firstOrNull{it.id==a.id} ?: return "Not found";if(n.id in claimed||n.progress<n.target)return "Not available";claimed.add(n.id);coins+=n.reward;save();return "+${n.reward} gold!"}
 }

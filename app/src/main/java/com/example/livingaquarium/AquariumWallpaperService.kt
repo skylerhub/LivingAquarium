@@ -58,7 +58,7 @@ class AquariumWallpaperService : WallpaperService() {
             } finally {
                 if (canvas != null) try { surfaceHolder.unlockCanvasAndPost(canvas) } catch (_: IllegalArgumentException) {}
             }
-            if (visible) frameHandler.postDelayed(drawRunnable, 33L)
+            if (visible) frameHandler.postDelayed(drawRunnable, if(view?.state?.wallpaperFps==20)50L else 33L)
         }
     }
 }
