@@ -5,7 +5,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.*
 
-data class Placement(val id:String,val x:Float,val y:Float)
 data class Award(val id:String,val name:String,val description:String,val target:Int,val progress:Int,val reward:Int)
 
 /** Debug-only profile selector. Release builds always use the original player save. */
@@ -118,7 +117,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",18).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",19).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
@@ -240,15 +239,16 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun active(id:String)=if(Catalog.get(id)?.group=="Fish")pets.count{it.active&&it.kind.toString()==id} else placements.count{it.id==id}
     private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceIn(0,999)}
     fun capacity()=max(Catalog.capacity(level),activePets().size)
-    fun buy(item:Item):String{
+    fun buy(item:Item,aspect:Float=1.5f,wallAspect:Float=0f):String{
         advance();if(level<item.level)return "Unlocks at level ${item.level}";if(!master&&coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
         if(item.group=="Fish"&&pets.size>=500)return "Collection full"
         if(item.group=="Backgrounds"&&item.id in ownedBackgrounds)return "Background already owned"
+        val gearSpot=if(item.group=="Gear"){DecorGeometry.findGearSpot(defaultGear(item.id),placements+gearPositions.values,aspect,wallAspect) ?: return "No room for equipment · move a decoration first"}else null
         if(!master)coins-=item.price
         when(item.group){
             "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
             "Food"->if(item.id=="food")feeds+=20 else premium+=20
-            "Gear"->{gear.add(item.id);gearPositions[item.id]=defaultGear(item.id);if(item.id=="lamp")lampOn=true}
+            "Gear"->{gear.add(item.id);gearPositions[item.id]=gearSpot!!;if(item.id=="lamp")lampOn=true}
             "Backgrounds"->{ownedBackgrounds.add(item.id);backgroundId=item.id}
             else->change(item.id,1)
         }
@@ -281,17 +281,19 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         else->Placement(id,.13f,.85f)
     }
     private fun ensureGearPositions(){gearPositions.keys.retainAll(gear);for(id in gear)if(id !in gearPositions)gearPositions[id]=defaultGear(id)}
-    fun place(id:String,x:Float,y:Float):String{
+    fun place(id:String,x:Float,y:Float,aspect:Float=1.5f,wallAspect:Float=0f):String{
         advance();if((!master&&count(id)<1)||Catalog.get(id)?.group!="Decor")return "Not in inventory";if(placements.size>=12)return "Maximum 12 decorations"
-        if(!master)change(id,-1);placements.add(position(id,x,y,false));placed++;save();return "Decoration placed"
+        val next=position(id,x,y,false);if(!DecorGeometry.fits(next,placements+gearPositions.values,aspect,wallAspect))return "Not enough space · leave a gap";if(!master)change(id,-1);placements.add(next);placed++;save();return "Decoration placed"
     }
-    fun moveDecor(index:Int,x:Float,y:Float):Boolean{
+    fun moveDecor(index:Int,x:Float,y:Float,aspect:Float=1.5f,wallAspect:Float=0f):Boolean{
         val d=placements.getOrNull(index) ?: return false
-        placements[index]=position(d.id,x,y,false);save();return true
+        val next=position(d.id,x,y,false);if(!DecorGeometry.fits(next,placements.filterIndexed{i,_->i!=index}+gearPositions.values,aspect,wallAspect))return false
+        placements[index]=next;save();return true
     }
-    fun moveGear(id:String,x:Float,y:Float):Boolean{
+    fun moveGear(id:String,x:Float,y:Float,aspect:Float=1.5f,wallAspect:Float=0f):Boolean{
         if(id !in gear)return false
-        gearPositions[id]=position(id,x,y,true);save();return true
+        val next=position(id,x,y,true);if(!DecorGeometry.fits(next,placements+gearPositions.filterKeys{it!=id}.values,aspect,wallAspect))return false
+        gearPositions[id]=next;save();return true
     }
     fun storeDecorAt(index:Int):String{
         advance();val d=placements.getOrNull(index) ?: return "Decoration not found"
@@ -352,13 +354,14 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         save();return "All five variants of ${Catalog.fish[kind].name} in tank"
     }
     fun masterClearTank(){if(!master||readOnly)return;advance();for(p in activePets()){p.active=false;p.nextGold=0L};save()}
-    fun masterToggleGear(id:String):String{
+    fun masterToggleGear(id:String,aspect:Float=1.5f,wallAspect:Float=0f):String{
         if(!master||readOnly||Catalog.get(id)?.group!="Gear")return "Master Mode only"
         advance()
         if(id in gear){gear.remove(id);gearPositions.remove(id);save();return "${Catalog.get(id)?.name} uninstalled"}
-        gear.add(id);gearPositions[id]=defaultGear(id);save();return "${Catalog.get(id)?.name} installed"
+        val spot=DecorGeometry.findGearSpot(defaultGear(id),placements+gearPositions.values,aspect,wallAspect) ?: return "No free space for equipment"
+        gear.add(id);gearPositions[id]=spot;save();return "${Catalog.get(id)?.name} installed"
     }
-    fun masterRestock(){if(!master||readOnly)return;for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->gear.add(item.id)};ensureGearPositions();ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});save()}
+    fun masterRestock(aspect:Float=1.5f,wallAspect:Float=0f){if(!master||readOnly)return;for(item in Catalog.other)when(item.group){"Decor"->inventory[item.id]=999;"Gear"->if(item.id !in gear){val p=DecorGeometry.findGearSpot(defaultGear(item.id),placements+gearPositions.values,aspect,wallAspect);if(p!=null){gear.add(item.id);gearPositions[item.id]=p}}};ownedBackgrounds.addAll(Catalog.backgrounds.map{it.id});save()}
     fun masterGold():String{
         if(!master||readOnly)return "Master Mode only";if(activePets().isEmpty())return "Add fish first"
         advance();val now=System.currentTimeMillis()

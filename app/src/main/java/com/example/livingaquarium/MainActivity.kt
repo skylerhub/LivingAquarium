@@ -178,8 +178,8 @@ class MainActivity:Activity(){
         storeButton.setTextColor(if(tank.canStoreSelection)mint else muted)
         doneButton.text=if(tank.placingNew)"Cancel" else "Done"
         tankHint.text=when{
-            tank.placingNew->"Place ${tank.selectedName} · Tap or drag"
-            editing&&tank.selectedName!=null->"${tank.selectedName} · Drag to reposition"
+            tank.placingNew->"Place ${tank.selectedName} · Green = fits"
+            editing&&tank.selectedName!=null->"${tank.selectedName} · Drag · green = fits"
             editing->"Select and drag your decor or gear"
             inspecting->"Tap a fish to inspect · Feeding paused"
             else->"Tap gold to collect · Tap water to feed"
@@ -288,7 +288,7 @@ class MainActivity:Activity(){
                     val locked=game.level<item.level
                     card.addView(text(if(item.group=="Gear"&&item.id in game.gear)"Owned" else "${item.price} gold",13f,gold,true))
                     card.addView(gap(6))
-                    card.addView(action(if(locked)"Unlock Lv ${item.level}" else if(item.group=="Gear"&&item.id in game.gear)"Owned" else "Buy",!locked,!locked&&game.coins>=item.price&&!(item.group=="Gear"&&item.id in game.gear)){val before=game.pets.size;val result=game.buy(item);show("Shop",true);if(item.group=="Fish"&&game.pets.size>before)reveal(game.pets.last())else {if(result.endsWith("added")||result.contains("purchased"))playReward();toast(result)}})
+                    card.addView(action(if(locked)"Unlock Lv ${item.level}" else if(item.group=="Gear"&&item.id in game.gear)"Owned" else "Buy",!locked,!locked&&game.coins>=item.price&&!(item.group=="Gear"&&item.id in game.gear)){val before=game.pets.size;val result=game.buy(item,tank.tankAspect(),tank.wallpaperAspect());show("Shop",true);if(item.group=="Fish"&&game.pets.size>before)reveal(game.pets.last())else {if(result.endsWith("added")||result.contains("purchased"))playReward();toast(result)}})
                 }else when(item.group){
                     "Decor"->{
                         card.addView(text("Stored ${game.count(item.id)} · Tank ${game.active(item.id)}",12f,gold,true));card.addView(gap(6))
@@ -351,7 +351,7 @@ class MainActivity:Activity(){
     }
     private fun applyBackground(item:Item){
         val wasOwned=item.id in game.ownedBackgrounds
-        val result=if(wasOwned)game.equipBackground(item.id) else game.buy(item)
+        val result=if(wasOwned)game.equipBackground(item.id) else game.buy(item,tank.tankAspect(),tank.wallpaperAspect())
         if(!wasOwned&&item.id in game.ownedBackgrounds)playReward()
         toast(result);tank.sync();show(page,true)
     }
@@ -509,7 +509,7 @@ class MainActivity:Activity(){
         button("Move equipment"){invCategory="Gear";show("Items")}
         button("Install / uninstall test equipment"){masterGearPicker()}
         button("Select any background"){invCategory="Backgrounds";show("Items")}
-        button("Restore all equipment & stock"){game.masterRestock();tank.sync();show("Master",true);toast("All items available")}
+        button("Restore all equipment & stock"){game.masterRestock(tank.tankAspect(),tank.wallpaperAspect());tank.sync();show("Master",true);toast("Stock restored · equipment installed where space permits")}
         p.addView(gap(6));p.addView(text("Simulate game events",17f,white,true));p.addView(gap(7))
         button("Generate gold piles now"){toast(game.masterGold());show("Tank")}
         button("Make fish healthy & full"){game.masterHealth(true);show("Tank")}
@@ -552,7 +552,7 @@ class MainActivity:Activity(){
     private fun masterGearPicker(){
         if(!BuildConfig.DEBUG||!game.master)return
         val gear=Catalog.other.filter{it.group=="Gear"}
-        AlertDialog.Builder(this).setTitle("Test installed equipment").setItems(gear.map{"${it.name} · ${if(it.id in game.gear)"Installed" else "Removed"}"}.toTypedArray()){_,i->toast(game.masterToggleGear(gear[i].id));tank.sync();show("Master",true)}.show()
+        AlertDialog.Builder(this).setTitle("Test installed equipment").setItems(gear.map{"${it.name} · ${if(it.id in game.gear)"Installed" else "Removed"}"}.toTypedArray()){_,i->toast(game.masterToggleGear(gear[i].id,tank.tankAspect(),tank.wallpaperAspect()));tank.sync();show("Master",true)}.show()
     }
     private fun settings(){
         if(page=="Settings"){show(settingsReturn);return}
@@ -560,6 +560,11 @@ class MainActivity:Activity(){
     }
     private fun settingsPage(p:LinearLayout){
         heading(p,"Settings","Make your aquarium feel like home.")
+        val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
+        version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Natural Life",16f,mint,true))
+        version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
+        p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
         fun section(name:String):LinearLayout{
             val box=vertical(15).apply{background=bg(panel,24,0xff477784.toInt())}
@@ -626,7 +631,7 @@ class MainActivity:Activity(){
                 AlertDialog.Builder(this).setTitle("Enter Master Mode?").setMessage("Opens a separate private test aquarium with level 50, unlimited supplies and every item. Normal progress stays safe. Wallpaper follows the active profile.").setNegativeButton("Cancel",null).setPositiveButton("Enter"){_,_->switchToMaster(true)}.show()
             }
         }
-        p.addView(text("Living Aquarium · v1.8",12f,muted).apply{gravity=Gravity.CENTER});p.addView(gap(12))
+        p.addView(gap(12))
     }
     private inner class Ring(val value:Int,val tint:Int):View(this@MainActivity){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)

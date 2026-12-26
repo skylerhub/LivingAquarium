@@ -60,14 +60,19 @@ class DetailedArt {
             val wave=sin(phase-xx*.042f)
             var vx=xx;var vy=yy
             when(k){
-                13->{val pulse=sin(phase*(if(loop)1f else .55f));vx=xx*(1f+.075f*pulse);vy=yy+sin(phase+yy*.06f)*4f*(yy/60f).coerceIn(0f,1f)-pulse*2}
-                12->{vx=xx*(1f+.016f*sin(phase));vy=yy*(1f+.022f*cos(phase))}
+                13->{val pulse=sin(phase);val tips=(yy/60f).coerceIn(0f,1f);vx=xx*(1f+.10f*pulse)+sin(phase-yy*.085f)*tips*5f;vy=yy*(1f-.06f*pulse*(1f-tips))+sin(phase-yy*.06f)*tips*3f}
+                12->{
+                    // In-plane radial ripples, no two-leg or upright gait.
+                    val r=hypot(xx,yy);val a=atan2(yy,xx);val tip=(r/60f).coerceIn(0f,1f)
+                    val amount=sin(phase-a*5f)*tip*tip*2.0f
+                    vx=xx+cos(a)*amount;vy=yy+sin(a)*amount
+                }
                 8->{
                     val tailCurl=(yy/65f).coerceIn(0f,1f)
                     val finFlex=((-xx-12f)/42f).coerceIn(0f,1f)*(1f-abs(yy+2f)/40f).coerceIn(0f,1f)
                     vx=xx+sin(phase+yy*.05f)*3.2f*tailCurl+sin(phase*3f+yy*.18f)*3f*finFlex;vy=yy
                 }
-                7->{vx=xx;vy=yy+wave*3.2f*tail}
+                7->{val legs=((yy+2f)/30f).coerceIn(0f,1f);vx=xx+sin(phase*2f+xx*.16f)*legs*2.4f;vy=yy+wave*2.8f*tail+cos(phase*2f+xx*.16f)*legs*2f}
                 else->{
                     vx=xx+cos(phase-xx*.045f)*tail*tail*3.8f
                     vy=yy+wave*tail*tail*(if(k==2||k==1)12f else 8f)*(1f+rarity.ordinal*.10f)+sin(phase*(if(loop)1f else .65f))*2f
@@ -91,7 +96,13 @@ class DetailedArt {
     }
     fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false){
         val b=cache("fish:$k:${rarity.ordinal}"){paintFish(it,k,rarity)}
-        c.save();c.translate(x,y);c.rotate(tilt);c.scale(size/100f*face,size/100f)
+        c.save();c.translate(x,y)
+        if(k==12){
+            // Scale after the in-plane rotation in object coordinates: all five
+            // arms lie on the substrate with a foreshortened viewer perspective.
+            c.scale(size/100f,size/100f*.43f);c.rotate(tilt)
+        }else if(k==13){c.rotate(tilt);c.scale(size/100f,size/100f)}
+        else{c.rotate(tilt);c.scale(size/100f*face,size/100f)}
         if(wallpaper){
             val frame=wallFrame(b,k,rarity,phase)
             use(Color.WHITE);c.drawBitmap(frame,null,RectF(-EDGE,-EDGE,EDGE,EDGE),p)
@@ -335,14 +346,20 @@ class DetailedArt {
             }
             12->{
                 val z=Path()
-                for(i in 0..9){val a=i*PI/5-PI/2;val rr=if(i%2==0)54f else 19f;val xx=cos(a).toFloat()*rr;val yy=sin(a).toFloat()*rr
-                    if(i==0)z.moveTo(xx,yy)else z.lineTo(xx,yy)}
+                for(i in 0..4){
+                    val a=i*2.0*PI/5.0-PI/2.0
+                    fun xx(r:Float,o:Double)=cos(a+o).toFloat()*r
+                    fun yy(r:Float,o:Double)=sin(a+o).toFloat()*r
+                    if(i==0)z.moveTo(xx(20f,-PI/5),yy(20f,-PI/5))
+                    z.cubicTo(xx(33f,-.37),yy(33f,-.37),xx(60f,-.11),yy(60f,-.11),xx(59f,0.0),yy(59f,0.0))
+                    z.cubicTo(xx(60f,.11),yy(60f,.11),xx(33f,.37),yy(33f,.37),xx(20f,PI/5),yy(20f,PI/5))
+                }
                 z.close();shade(c,z,-45f,-47f,40f,40f,dark,base,bright,base,dark)
                 c.save();c.clipPath(z)
                 val rng=Random(21)
-                repeat(260){val xx=rng.nextFloat()*110-55;val yy=rng.nextFloat()*110-55;val r=1f+rng.nextFloat()*1.4f;circle(c,xx+.4f,yy+.7f,r,alpha(dark,165));circle(c,xx,yy,r*.8f,alpha(bright,170))}
+                repeat(320){val xx=rng.nextFloat()*120-60;val yy=rng.nextFloat()*120-60;val r=.75f+rng.nextFloat()*1.35f;circle(c,xx+.4f,yy+.7f,r,alpha(dark,165));circle(c,xx,yy,r*.8f,alpha(bright,170))}
+                for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 1..7){val r=j*7f;circle(c,cos(a).toFloat()*r,sin(a).toFloat()*r,2.0f,alpha(bright,210))}}
                 c.restore()
-                for(i in 0..4){val a=i*2*PI/5-PI/2;for(j in 1..7){val r=j*6f;circle(c,cos(a).toFloat()*r,sin(a).toFloat()*r,2.1f,alpha(bright,215))}}
             }
             13->{
                 for(i in 0..13){val xx=(i-6.5f)*5.1f;val end=49f+(i%4)*6f

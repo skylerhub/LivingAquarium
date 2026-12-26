@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioTrack
+import android.media.AudioFormat
 import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.Build
@@ -14,7 +16,9 @@ class GameAudio(private val context:Context) {
     private val manager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val attributes=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-    private var player:MediaPlayer?=null
+    private var player:MediaPlayer?=null // compatibility fallback
+    private var loop:AudioTrack?=null
+    private var staticUnavailable=false
     private val pool=SoundPool.Builder().setMaxStreams(3)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
@@ -79,14 +83,47 @@ class GameAudio(private val context:Context) {
     }
     fun resume(){active=true;acquire();applyMusic()}
     fun pause(){active=false;pauseSounds();applyMusic();abandon()}
+    private fun createLoop():AudioTrack?{
+        var track:AudioTrack?=null
+        return try{
+            val data=context.resources.openRawResource(R.raw.aquarium_loop).use{it.readBytes()}
+            val frames=data.size/4
+            if(frames<48000||data.size%4!=0)return null
+            val created=AudioTrack.Builder().setAudioAttributes(attributes)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+                .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(data.size).build()
+            track=created
+            if(created.write(data,0,data.size,AudioTrack.WRITE_BLOCKING)!=data.size ||
+                created.setLoopPoints(0,frames,-1)!=AudioTrack.SUCCESS){
+                created.release();null
+            }else created
+        }catch(_:Exception){try{track?.release()}catch(_:Exception){};null}
+    }
     private fun applyMusic(){
         if(released||!active||!focused||music==0){
+            try{loop?.let{if(it.playState==AudioTrack.PLAYSTATE_PLAYING)it.pause()}}catch(_:IllegalStateException){}
             try{player?.let{if(it.isPlaying)it.pause()}}catch(_:IllegalStateException){}
             return
         }
+        val volume=kotlin.math.sqrt(music/100f)*.90f
+        if(!staticUnavailable){
+            try{
+                if(loop==null)loop=createLoop()
+                val track=loop
+                if(track!=null){
+                    track.setVolume(volume)
+                    if(track.playState!=AudioTrack.PLAYSTATE_PLAYING)track.play()
+                    return
+                }
+            }catch(_:Exception){try{loop?.release()}catch(_:Exception){};loop=null}
+            staticUnavailable=true
+        }
+        // Older vendor audio stacks may refuse static looping; the same edited
+        // crossfaded composition is also included in compressed form.
         try{
             if(player==null)player=MediaPlayer.create(context,R.raw.aquarium_music,attributes,0)?.apply{isLooping=true}
-            val volume=kotlin.math.sqrt(music/100f)*.90f
             player?.let{it.setVolume(volume,volume);if(!it.isPlaying)it.start()}
         }catch(_:Exception){player?.release();player=null}
     }
@@ -105,5 +142,5 @@ class GameAudio(private val context:Context) {
         val stream=pool.play(id,v,v,1,0,rate)
         if(stream!=0){streams.add(stream);if(streams.size>12)streams.removeAt(0)}
     }
-    fun release(){if(released)return;pause();released=true;player?.release();player=null;pool.release()}
+    fun release(){if(released)return;pause();released=true;loop?.release();loop=null;player?.release();player=null;pool.release()}
 }
