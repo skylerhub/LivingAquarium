@@ -126,8 +126,8 @@ class DetailedArt(private val context:Context?=null) {
                     vy=yy+wave*3.1f*tail+cos(phase*2f+xx*.16f)*legs*2f+sin(phase*2f-xx*.05f)*antenna*2.5f
                 }
                 else->{
-                    val flowing=if(k==2||k==1)1.30f else if(k==3||k==10)1.15f else 1f
-                    val amplitude=if(k==9)6.6f else if(k==2||k==1)11.5f else 8.2f
+                    val flowing=if(k==2||k==1||k==14)1.30f else if(k==3||k==10)1.15f else 1f
+                    val amplitude=if(k==9)6.6f else if(k==2||k==1||k==14)11.5f else 8.2f
                     // Stable head, traveling tail/body flex and separate fin ripples.
                     val bodyFlex=bodyWeights[i]
                     val fringe=fringeWeights[i]

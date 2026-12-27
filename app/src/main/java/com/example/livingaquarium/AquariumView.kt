@@ -225,6 +225,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     val placingNew:Boolean get()=placementId!=null
     var modeChanged:()->Unit={}
     var inspectMode=false
+    var relaxMode=false
         set(v){field=v;if(v){endDecorating(false);fish.forEach{if(it.visit!=null)endVisit(it)}};invalidate()}
     private fun item(ref:Target)=if(ref.gearId!=null)state.gearPositions[ref.gearId] else state.placements.getOrNull(ref.index)
     private fun selectedItem()=selected?.let{item(it)}
@@ -382,6 +383,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(wallpaper)return false
+        if(relaxMode)return true
         if(decorateMode&&width>0&&height>0){gearTouch=null;return handleDecorationTouch(e)}
         if(gearTouch!=null&&e.action!=MotionEvent.ACTION_DOWN){
             if(e.action==MotionEvent.ACTION_MOVE&&hypot(e.x-downX,e.y-downY)>width*.045f)gearMoved=true
@@ -402,6 +404,12 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 val b=DecorGeometry.bounds(d,h/w);x in b.left..b.right&&y*h/w in b.top..b.bottom
             }
             if(gearHit!=null){gearTouch=gearHit.id;gearDown=SystemClock.elapsedRealtime();gearMoved=false;downX=e.x;downY=e.y;return true}
+            val lanternHit=state.placements.firstOrNull{d->
+                if(d.id!="premium_lantern")false else {
+                    val b=DecorGeometry.bounds(d,h/w);x in b.left..b.right&&y*h/w in b.top..b.bottom
+                }
+            }
+            if(lanternHit!=null){state.premiumLanternOn=!state.premiumLanternOn;state.save();sound("tap");feedback(if(state.premiumLanternOn)"Zen Lantern on" else "Zen Lantern off");invalidate();return true}
             val drop=falling.minByOrNull{val pos=fallPosition(it);hypot((pos.first-x)*w,(pos.second-y)*h)}
             if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){val result=state.collectDrop(drop.drop.key);if(result.startsWith("+"))sound("gold");feedback(result);refreshPiles(false);changed();invalidate();return true}}
             val slot=piles.keys.minByOrNull{hypot((pileX(it)-x)*w,(pileY(it)-y)*h)}
@@ -907,10 +915,15 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         renderNodes.sortBy{it.z}
         for(node in renderNodes){
             val d=node.item
-            if(d!=null)art.decor(c,d.id,d.x*w,displayY(d.y)*h,objectSize(d.id,w),clock,if(SideDecor.isSide(d.id))wallpaper&&state.wallpaperFps==20 else wallpaper,d.x>.5f, d.id!="lamp"||state.lampOn)
+            if(d!=null)art.decor(c,d.id,d.x*w,displayY(d.y)*h,objectSize(d.id,w),clock,if(SideDecor.isSide(d.id))wallpaper&&state.wallpaperFps==20 else wallpaper,d.x>.5f, when(d.id){"lamp"->state.lampOn;"premium_lantern"->state.premiumLanternOn;else->true})
             else node.swimmer?.let{drawSwimmer(c,it,w,h)}
         }
-        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),clock,false,d.x>.5f,d.id!="lamp"||state.lampOn)}
+        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),clock,false,d.x>.5f,when(d.id){"lamp"->state.lampOn;"premium_lantern"->state.premiumLanternOn;else->true})}
+        if(state.supporter&&state.lightEffects&&state.lightingPalette!=0){
+            val tint=when(state.lightingPalette){1->0x2441efec;2->0x2cbb86fc;3->0x2ceeb34a;else->0}
+            color(Color.WHITE);p.shader=LinearGradient(0f,0f,0f,h,intArrayOf(tint,tint and 0x00ffffff),null,Shader.TileMode.CLAMP)
+            c.drawRect(0f,0f,w,h,p);p.shader=null
+        }
         if(state.bubbles)for(i in 0 until (if(wallpaper&&state.wallpaperFps==20)8 else 19)){val x=((i*37)%97)/97f*w+sin(clock+i)*w*.009f;val y=h*(1f-((clock*(.024f+i%4*.01f)+i*.137f)%1f));val r=w*(.003f+i%3*.002f);color(0x6695efff);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0018f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL}
         // The air stream follows its installed pump, including when moved.
         val pump=if(selected==Target(gearId="pump")&&draft!=null)draft else state.gearPositions["pump"]

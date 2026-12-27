@@ -25,6 +25,9 @@ class Art(private val context:Context?=null) {
         "bg_temple"->R.drawable.bg_temple
         "bg_abyss"->R.drawable.bg_abyss
         "bg_gold"->R.drawable.bg_gold
+        "bg_zen"->R.drawable.bg_zen
+        "bg_crystal"->R.drawable.bg_crystal
+        "bg_atlantis"->R.drawable.bg_atlantis
         else->0
     }
     private fun backgroundImage(id:String):Bitmap?{
@@ -51,6 +54,10 @@ class Art(private val context:Context?=null) {
             "moss"->R.drawable.decor_moss
             "seafan"->R.drawable.decor_seafan
             "anemone"->R.drawable.decor_anemone
+            "premium_crystal"->R.drawable.decor_premium_crystal
+            "premium_oyster"->R.drawable.decor_premium_oyster
+            "premium_lantern"->R.drawable.decor_premium_lantern
+            "premium_anemone"->R.drawable.decor_premium_anemone
             else->return null
         }
         decorCache.get(res)?.let{return it}
@@ -95,7 +102,36 @@ class Art(private val context:Context?=null) {
                 c.drawBitmapMesh(sprite,cols,rows,mesh,0,null,0,p)
             }
             c.restoreToCount(saved)
-        }else c.drawBitmap(sprite,null,RectF(x-r,y-r,x+r,y+r),p)
+        }else if(id=="premium_oyster"||id=="premium_anemone"){
+            // Anchor the oyster's lower shell and pearl; flex only the upper lid.
+            // Anemone motion is isolated to its pink tentacles.
+            var i=0
+            for(j in 0..8)for(k in 0..6){
+                val u=k/6f;val v=j/8f
+                val lid=(1f-v*1.9f).coerceIn(0f,1f)
+                val free=if(id=="premium_anemone")sin(PI.toFloat()*v).coerceAtLeast(0f)*u else 0f
+                val bend=if(id=="premium_oyster"&&t!=0f)(.5f+.5f*sin(t*.44f))*r*.62f*lid*lid else 0f
+                sideMesh[i++]=x-r+2*r*u+sin(t*.95f+u*3f+v*3f)*r*.055f*free
+                sideMesh[i++]=y-r+2*r*v+bend
+            }
+            c.drawBitmapMesh(sprite,6,8,sideMesh,0,null,0,p)
+        }else {
+            val rect=RectF(x-r,y-r,x+r,y+r)
+            if(id=="premium_lantern"&&!lit){
+                // Darken the window only, keeping the stone texture.
+                p.colorFilter=LightingColorFilter(0xffc6beb2.toInt(),0);c.drawBitmap(sprite,null,rect,p);p.colorFilter=null
+                fill(0xb92b332d.toInt());c.drawRoundRect(x-r*.29f,y-r*.31f,x+r*.29f,y+r*.02f,r*.03f,r*.03f,p)
+            }else{
+                c.drawBitmap(sprite,null,rect,p)
+                if(id=="premium_crystal"||id=="premium_lantern"){
+                    val cy=y-r*.22f
+                    val alpha=if(id=="premium_crystal")(25+22*(.5f+.5f*sin(t*.8f))).toInt() else 50
+                    val tint=if(id=="premium_crystal")Color.argb(alpha,127,194,255) else Color.argb(alpha,255,200,105)
+                    fill(Color.WHITE);p.shader=RadialGradient(x,cy,r*.78f,intArrayOf(tint,Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                    c.drawCircle(x,cy,r*.78f,p);p.shader=null
+                }
+            }
+        }
     }
     fun thumbnail(c:Canvas,id:String,w:Float,h:Float,rarity:Rarity=Rarity.COMMON,phase:Float=.7f,hidden:Boolean=false){
         gradient(0f,0f,w,h,intArrayOf(0xff184b5f.toInt(),0xff09283b.toInt()));c.drawRect(0f,0f,w,h,p)

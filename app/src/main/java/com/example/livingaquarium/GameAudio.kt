@@ -31,6 +31,11 @@ class GameAudio(private val context:Context) {
     private var focused=false
     private var released=false
     private var requested=false
+    private var ambientMode=0
+    fun ambience(mode:Int){
+        val next=mode.coerceIn(0,1);if(next==ambientMode)return
+        ambientMode=next;loop?.release();loop=null;player?.release();player=null;staticUnavailable=false;applyMusic()
+    }
     private var music=40
     private var effects=70
     private var lastTap=0L
@@ -86,7 +91,7 @@ class GameAudio(private val context:Context) {
     private fun createLoop():AudioTrack?{
         var track:AudioTrack?=null
         return try{
-            val data=context.resources.openRawResource(R.raw.aquarium_loop).use{it.readBytes()}
+            val data=context.resources.openRawResource(if(ambientMode==1)R.raw.aquarium_water_loop else R.raw.aquarium_loop).use{it.readBytes()}
             val frames=data.size/4
             if(frames<48000||data.size%4!=0)return null
             val created=AudioTrack.Builder().setAudioAttributes(attributes)
@@ -123,7 +128,7 @@ class GameAudio(private val context:Context) {
         // Older vendor audio stacks may refuse static looping; the same edited
         // crossfaded composition is also included in compressed form.
         try{
-            if(player==null)player=MediaPlayer.create(context,R.raw.aquarium_music,attributes,0)?.apply{isLooping=true}
+            if(player==null)player=MediaPlayer.create(context,if(ambientMode==1)R.raw.aquarium_water else R.raw.aquarium_music,attributes,0)?.apply{isLooping=true}
             player?.let{it.setVolume(volume,volume);if(!it.isPlaying)it.start()}
         }catch(_:Exception){player?.release();player=null}
     }

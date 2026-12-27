@@ -24,6 +24,28 @@ class MainActivity:Activity(){
     private val muted=0xffb0cdd1.toInt()
     private val gold=0xffeec876.toInt()
     private lateinit var audio:GameAudio
+    private lateinit var titleLabel:TextView
+    private var relaxation=false
+    private val relaxVisibility=mutableMapOf<View,Int>()
+    private var relaxExit:View?=null
+    private fun enterRelaxation(){
+        show("Tank");if(relaxation)return
+        relaxation=true;tank.inspectMode=false;tank.cancelPlacement();tank.relaxMode=true
+        relaxVisibility.clear()
+        for(i in 0 until root.childCount){val child=root.getChildAt(i);if(child!=body){relaxVisibility[child]=child.visibility;child.visibility=View.GONE}}
+        val controls=tankPanel.getChildAt(1);relaxVisibility[controls]=controls.visibility;controls.visibility=View.GONE
+        val exit=action("Exit relaxation"){exitRelaxation()}.apply{alpha=.82f}
+        relaxExit=exit;body.addView(exit,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{setMargins(0,dp(8),dp(10),0)})
+        toast("Relaxation mode · use Exit or Android Back")
+    }
+    private fun exitRelaxation(){
+        if(!relaxation)return
+        relaxation=false;tank.relaxMode=false
+        relaxExit?.let{body.removeView(it)};relaxExit=null
+        for((v,visible) in relaxVisibility)v.visibility=visible
+        relaxVisibility.clear();headerUpdate();renderGuide();updateMode()
+    }
+    private fun applyAudio(){audio.ambience(if(game.supporter)game.ambientMode else 0);audio.volumes(game.musicVolume,game.effectsVolume)}
     private var settingsReturn="Tank"
     private var lastLevel=-1
     private lateinit var root:LinearLayout
@@ -120,7 +142,7 @@ class MainActivity:Activity(){
             else v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i
         }
         val top=vertical(12).apply{background=bg(panel,23,0xff427181.toInt())}
-        val line=horizontal();val title=vertical();title.addView(text("LIVING AQUARIUM",13f,mint,true));header=text("Level 1",22f,white,true);title.addView(header);line.addView(title,LinearLayout.LayoutParams(0,-2,1f))
+        val line=horizontal();val title=vertical();titleLabel=text("LIVING AQUARIUM",13f,mint,true);title.addView(titleLabel);header=text("Level 1",22f,white,true);title.addView(header);line.addView(title,LinearLayout.LayoutParams(0,-2,1f))
         balance=text("",15f,gold,true).apply{gravity=Gravity.END};line.addView(balance)
         notificationButton=action("!"){showNotificationCenter()}.apply{textSize=14f;contentDescription="Aquarium notifications";setPadding(0,0,0,0)}
         line.addView(notificationButton,LinearLayout.LayoutParams(dp(34),dp(34)).apply{leftMargin=dp(6)})
@@ -157,15 +179,16 @@ class MainActivity:Activity(){
         tank.inspect={id->sound();inspectPet(id)}
         tank.sound={cue->sound(cue)}
         tank.gearSettings={id->gearControls(id)}
-        audio.volumes(game.musicVolume,game.effectsVolume)
+        applyAudio()
         setContentView(root);root.requestApplyInsets();show("Tank");updateMode()
         if(intent?.action==HealthAlerts.OPEN_CARE)openHealthIntent(intent) else if(!game.master){if(game.tutorialStep==-1)game.startTutorial();if(game.tutorialStep in 0..9)openGuideStep()};renderGuide();HealthAlerts.ensureScheduled(this)
     }
     private fun headerUpdate(){
         if(lastLevel>=1&&game.level>lastLevel&&!game.master)sound("level");lastLevel=game.level
+        titleLabel.text=if(game.supporter)game.aquariumName.ifBlank{"LIVING AQUARIUM"}+"  ✦" else "LIVING AQUARIUM"
         header.text=if(game.master)"MASTER · Lv 50" else "Level ${game.level} / 50"
         balance.text=(if(game.master)"∞ gold" else "${game.coins} gold")+"\n+${game.pendingGold()} in tank"
-        masterQuick.visibility=if(BuildConfig.DEBUG&&game.master)View.VISIBLE else View.GONE
+        masterQuick.visibility=if(!relaxation&&BuildConfig.DEBUG&&game.master)View.VISIBLE else View.GONE
         progress.max=Catalog.threshold(game.level);progress.progress=if(game.level==50)progress.max else game.xp
         info.text=if(game.level==50)"MAX LEVEL  ·  ${game.feeds+game.premium} food  ·  Water ${game.quality.toInt()}%"
         else "${game.xp}/${progress.max} XP  ·  ${game.feeds+game.premium} food  ·  Water ${game.quality.toInt()}%"
@@ -266,6 +289,7 @@ class MainActivity:Activity(){
     }
     private fun toast(t:String){Toast.makeText(this,t,Toast.LENGTH_SHORT).show()}
     private fun show(next:String,preserve:Boolean=false){
+        if(relaxation)exitRelaxation()
         if(page=="Tank"&&next!="Tank"){tank.inspectMode=false;tank.cancelPlacement();updateMode();tank.save()}
         game.advance();game.save()
         val oldScroll=if(preserve)menuScroll?.scrollY ?: 0 else 0
@@ -279,6 +303,7 @@ class MainActivity:Activity(){
             val contents=vertical()
             when(next){
                 "Shop"->shop(contents)
+                "Supporter"->supporterPage(contents)
                 "Items"->inventory(contents)
                 "Care"->care(contents)
                 "Awards"->awards(contents)
@@ -290,7 +315,7 @@ class MainActivity:Activity(){
         }else tank.sync()
         nav.removeAllViews();awardsBadge=null;awardsNav=null
         for(name in listOf("Tank","Shop","Items","Care","Awards")){
-            val active=name==next||(name=="Items"&&next=="Book")
+            val active=name==next||(name=="Items"&&next=="Book")||(name=="Shop"&&next=="Supporter")
             val b=vertical(4).apply{if(active)background=glassButton(0xff286c78.toInt(),20);gravity=Gravity.CENTER;isClickable=true;isFocusable=true;isSoundEffectsEnabled=false;contentDescription=name;setOnClickListener{sound();show(name)}}
             if(name=="Awards"){
                 val iconBox=FrameLayout(this)
@@ -311,7 +336,7 @@ class MainActivity:Activity(){
     private fun renderGuide(){
         tutorialBox.removeAllViews()
         val step=game.tutorialStep
-        if(game.master||step !in 0..9){tutorialBox.visibility=View.GONE;return}
+        if(relaxation||game.master||step !in 0..9){tutorialBox.visibility=View.GONE;return}
         tutorialBox.visibility=View.VISIBLE
         tutorialBox.addView(text("${step+1}/10  ·  ${guideTitles[step]}",12f,mint,true))
         tutorialBox.addView(gap(3));tutorialBox.addView(text(guideText[step],12f,white))
@@ -409,23 +434,94 @@ class MainActivity:Activity(){
     }
     private fun shop(p:LinearLayout){
         heading(p,"Aquarium shop","Collect species and unlock new items as you level up.")
+        p.addView(action(if(game.supporter)"✦ Supporter Pack · Active" else "✦ Supporter Pack & optional gifts",true){show("Supporter")});p.addView(gap(10))
         tabs(p,shopCategory){shopCategory=it;show("Shop")}
         if(shopCategory=="Backgrounds"){backgroundCards(p,false);return}
         if(shopCategory=="Fish"){p.addView(text("Every fish purchase: 60% Common · 25% Uncommon · 10% Rare · 4% Epic · 1% Legendary",12f,muted));p.addView(gap(12))}
-        cards(p,Catalog.all.filter{it.group==shopCategory}.sortedBy{it.level},false)
+        cards(p,Catalog.all.filter{it.group==shopCategory&&game.allowed(it.id)&&!(it.id in Catalog.supporterDecor)}.sortedBy{it.level},false)
+    }
+    private fun supporterPage(p:LinearLayout){
+        heading(p,"Supporter Pack","One-time support for Living Aquarium. Enjoy more ways to personalize your tank.")
+        p.addView(action("‹  Back to shop"){show("Shop")});p.addView(gap(10))
+        val hero=vertical(14).apply{background=bg(panel,24,gold)}
+        hero.addView(Picture("bg_zen").apply{background=bg(tile,18);clipToOutline=true},LinearLayout.LayoutParams(-1,dp(220)))
+        hero.addView(gap(10));hero.addView(text(if(game.supporter)"✦ Supporter · Active" else "✦ Supporter · One-time unlock",20f,gold,true))
+        hero.addView(gap(5));hero.addView(text("Planned price: ₱149 (final localized Google Play price may differ). No subscription. No exclusive earning boosts.",13f,white))
+        hero.addView(gap(8))
+        if(game.master){
+            hero.addView(action(if(game.supporter)"Test pack active" else "Simulate one-time purchase",true,!game.supporter){
+                AlertDialog.Builder(this).setTitle("Test purchase only").setMessage("No payment, no Play transaction. Unlock premium items in this private Master save?").setNegativeButton("Cancel",null).setPositiveButton("Simulate"){_,_->toast(game.testSupporterPurchase());tank.sync();show("Supporter",true)}.show()
+            })
+            hero.addView(gap(5))
+            hero.addView(action("Restore simulated purchase",false,!game.supporter&&game.hasTestReceipt){toast(game.testSupporterPurchase(true));tank.sync();show("Supporter",true)})
+            if(game.supporter){hero.addView(gap(5));hero.addView(action("Simulate lost local access"){toast(game.testForgetAccess());applyAudio();tank.resetFromSave();show("Supporter",true)})}
+            hero.addView(gap(5));hero.addView(text("Master Mode only · test receipt and rewards never affect your normal aquarium.",12f,muted))
+        }else{
+            hero.addView(text("Preview for v2.3 testing. Real purchases and restoration are not connected to Google Play yet.",13f,muted))
+        }
+        p.addView(hero);p.addView(gap(14))
+        p.addView(text("Three exclusive backgrounds",19f,white,true));p.addView(gap(8))
+        val scenes=horizontal()
+        for(id in Catalog.supporterBackgrounds){
+            val item=Catalog.get(id)!!;val box=vertical(4).apply{background=bg(tile,18)}
+            box.addView(Picture(id).apply{clipToOutline=true;background=bg(panel,12)},LinearLayout.LayoutParams(-1,dp(142)))
+            box.addView(text(item.name,12f,white,true).apply{minLines=2;gravity=Gravity.CENTER})
+            box.addView(action("Preview"){previewBackground(item)});addFlex(scenes,box,2)
+        }
+        p.addView(scenes);p.addView(gap(15))
+        p.addView(text("Two exclusive fish species",19f,white,true));p.addView(text("Five rarity styles each. Buy with normal in-game gold at the usual levels.",12f,muted));p.addView(gap(8))
+        for(k in 14..15){
+            val item=Catalog.fish[k];val box=vertical(10).apply{background=bg(tile,18)}
+            box.addView(text(item.name,15f,white,true));box.addView(text("Level ${item.level} · ${item.price} gold",12f,gold));box.addView(gap(5))
+            val row=horizontal()
+            for(r in Rarity.values()){
+                val cell=vertical(2);cell.addView(Picture(item.id,r),LinearLayout.LayoutParams(-1,dp(52)));cell.addView(text(r.label,8f,r.tint,true).apply{gravity=Gravity.CENTER});addFlex(row,cell,1)
+            }
+            box.addView(row);p.addView(box);p.addView(gap(8))
+        }
+        if(game.supporter)p.addView(action("Visit fish shop",true){shopCategory="Fish";show("Shop")})
+        p.addView(gap(14));p.addView(text("Four animated decorations",19f,white,true));p.addView(gap(8))
+        for(pair in Catalog.supporterDecor.chunked(2)){
+            val row=horizontal()
+            for(id in pair){val item=Catalog.get(id)!!;val box=vertical(8).apply{background=bg(tile,18)}
+                box.addView(Picture(id),LinearLayout.LayoutParams(-1,dp(105)));box.addView(text(item.name,13f,white,true));box.addView(text(item.description,11f,muted).apply{minLines=3});addFlex(row,box,2)}
+            p.addView(row);p.addView(gap(8))
+        }
+        if(game.supporter)p.addView(action("Open owned decorations",true){invCategory="Decor";show("Items")})
+        p.addView(gap(12));val extras=vertical(12).apply{background=bg(panel,20)}
+        extras.addView(text("Also included",17f,white,true));extras.addView(gap(6))
+        extras.addView(text("• One-time 500 gold welcome gift\n• Supporter badge and custom aquarium name\n• Aqua, amethyst and amber lighting palettes\n• Gentle water ambience",13f,white))
+        if(game.supporter){extras.addView(gap(8));extras.addView(action("Customize in Settings"){settingsReturn="Supporter";show("Settings")})}
+        p.addView(extras);p.addView(gap(15))
+        p.addView(text("Free for everyone",18f,mint,true));p.addView(text("Relaxation mode, all existing species, levels, backgrounds, achievements and wallpaper remain free. No forced ads or pay-to-win boosts.",13f,muted))
+        p.addView(gap(6));p.addView(action("Relaxation mode"){enterRelaxation()});p.addView(gap(14))
+        val rewards=vertical(12).apply{background=bg(panel,20)}
+        rewards.addView(text("Optional rewarded gifts",18f,white,true))
+        rewards.addView(text("Choose a gift, then voluntarily watch an ad. Maximum three combined rewards per day. Never shown on wallpaper.",13f,muted))
+        rewards.addView(gap(8))
+        if(game.master){
+            rewards.addView(text("TEST ONLY · ${game.rewardRemaining()}/3 available today",14f,gold,true));rewards.addView(gap(6))
+            rewards.addView(text("Test credit receipt: +${game.testGiftGold} gold · +${game.testGiftFood} basic · +${game.testGiftPremium} premium food",12f,muted));rewards.addView(gap(6))
+            for((i,label) in listOf("150 gold","20 premium food","100 gold + 20 basic food").withIndex()){
+                rewards.addView(action("Test reward · $label",false,game.rewardRemaining()>0){
+                    AlertDialog.Builder(this).setTitle("Simulated rewarded ad").setMessage("This is a test; no real ad is displayed. Only a completed ad grants the chosen reward.").setNegativeButton("Skip"){_,_->toast(game.testReward(i,false))}.setPositiveButton("Complete test ad"){_,_->toast(game.testReward(i,true));show("Supporter",true)}.show()
+                });rewards.addView(gap(5))
+            }
+        }else rewards.addView(text("Not active in this test build. No ads will be shown.",13f,mint,true))
+        p.addView(rewards);p.addView(gap(10))
     }
     private fun inventory(p:LinearLayout){
         heading(p,"Your collection","Tank ${game.activePets().size}/${game.capacity()} creatures · ${game.placements.size}/12 decorations")
         tabs(p,invCategory){invCategory=it;show("Items")}
-        if(invCategory=="Fish"){p.addView(action("Collection book · ${game.discovered.size}/70 discovered",true){show("Book")});p.addView(gap(10));individualCards(p);return}
+        if(invCategory=="Fish"){p.addView(action("Collection book · ${game.freeDiscovered()}/70 free variants",true){show("Book")});p.addView(gap(10));individualCards(p);return}
         if(invCategory=="Backgrounds"){backgroundCards(p,true);return}
-        val items=Catalog.all.filter{it.group==invCategory&&(when(it.group){"Decor"->game.count(it.id)>0||game.active(it.id)>0;"Food"->true;"Medicine"->game.count(it.id)>0;else->it.id in game.gear})}
+        val items=Catalog.all.filter{game.allowed(it.id)&&it.group==invCategory&&(when(it.group){"Decor"->game.count(it.id)>0||game.active(it.id)>0;"Food"->true;"Medicine"->game.count(it.id)>0;else->it.id in game.gear})}
         cards(p,items,true)
     }
     private fun backgroundCards(p:LinearLayout,ownedOnly:Boolean){
         p.addView(text(if(ownedOnly)"Choose a background you own. Switching is free." else "Unlock new scenery, preview it and use it in the game and wallpaper.",14f,muted))
-        p.addView(gap(8));p.addView(text("Owned ${game.ownedBackgrounds.size}/${Catalog.backgrounds.size}  ·  Equipped: ${Catalog.get(game.backgroundId)?.name}",12f,mint,true));p.addView(gap(12))
-        val list=Catalog.backgrounds.filter{!ownedOnly||it.id in game.ownedBackgrounds}
+        p.addView(gap(8));p.addView(text("Owned ${game.ownedBackgrounds.count{game.allowed(it)}}/${Catalog.backgrounds.count{game.allowed(it.id)}}  ·  Equipped: ${Catalog.get(game.backgroundId)?.name}",12f,mint,true));p.addView(gap(12))
+        val list=Catalog.backgrounds.filter{game.allowed(it.id)&&(!ownedOnly||it.id in game.ownedBackgrounds)}
         for(pair in list.chunked(2)){
             val row=horizontal().apply{gravity=Gravity.TOP}
             for(item in pair){
@@ -454,11 +550,11 @@ class MainActivity:Activity(){
     }
     private fun previewBackground(item:Item){
         val owned=item.id in game.ownedBackgrounds;val equipped=game.backgroundId==item.id
-        val allowed=!equipped&&(owned||(game.level>=item.level&&game.coins>=item.price))
+        val allowed=game.allowed(item.id)&&!equipped&&(owned||(game.level>=item.level&&game.coins>=item.price))
         val content=vertical(12)
         content.addView(Picture(item.id).apply{background=bg(panel,18);clipToOutline=true;contentDescription=item.name},LinearLayout.LayoutParams(-1,dp(290)))
         content.addView(gap(10));content.addView(text(item.description,14f,white));content.addView(gap(7))
-        content.addView(text(when{equipped->"Currently equipped";owned->"Owned · free to switch";game.level<item.level->"Unlocks at level ${item.level} · ${item.price} gold";game.coins<item.price->"Not enough gold · ${item.price} required";else->"${item.price} gold"},13f,gold,true))
+        content.addView(text(when{!game.allowed(item.id)->"Supporter Pack preview · not unlocked";equipped->"Currently equipped";owned->"Owned · free to switch";game.level<item.level->"Unlocks at level ${item.level} · ${item.price} gold";game.coins<item.price->"Not enough gold · ${item.price} required";else->"${item.price} gold"},13f,gold,true))
         val scroll=ScrollView(this);scroll.addView(content)
         val builder=AlertDialog.Builder(this).setTitle(item.name).setView(scroll).setNegativeButton("Close",null)
         if(allowed)builder.setPositiveButton(if(owned)"Equip" else "Buy & equip"){_,_->applyBackground(item)}
@@ -475,7 +571,7 @@ class MainActivity:Activity(){
             3->compareBy<Pet>{it.health}
             else->compareByDescending<Pet>{it.rarity.ordinal}.thenBy{it.kind}
         }
-        val all=game.livingPets().filter{filterMode==0||(filterMode==1&&it.active)||(filterMode==2&&!it.active)||(filterMode==3&&(it.illness!=null||it.health<60f))}.sortedWith(compare.thenBy{it.id})
+        val all=game.livingPets().filter{game.allowed(it.kind.toString())}.filter{filterMode==0||(filterMode==1&&it.active)||(filterMode==2&&!it.active)||(filterMode==3&&(it.illness!=null||it.health<60f))}.sortedWith(compare.thenBy{it.id})
         val pets=all.take(visibleFish)
         p.addView(text("Showing ${pets.size} of ${all.size} fish",12f,muted));p.addView(gap(7))
         if(pets.isEmpty()){p.addView(text("No fish match this filter.",14f,muted));return}
@@ -498,10 +594,10 @@ class MainActivity:Activity(){
         if(all.size>pets.size){p.addView(action("Load more fish"){visibleFish+=24;show("Items",true)})}
     }
     private fun collectionBook(p:LinearLayout){
-        heading(p,"Collection book","${game.discovered.size}/70 variants discovered · ${Catalog.fish.indices.count{game.discoveredCount(it)==5}}/14 species completed")
-        val progress=bar();progress.max=70;progress.progress=game.discovered.size;p.addView(progress,LinearLayout.LayoutParams(-1,dp(8)));p.addView(gap(10))
+        heading(p,"Collection book","${game.freeDiscovered()}/70 free variants discovered · ${(0 until Catalog.FREE_SPECIES).count{game.discoveredCount(it)==5}}/14 free species completed")
+        val progress=bar();progress.max=70;progress.progress=game.freeDiscovered();p.addView(progress,LinearLayout.LayoutParams(-1,dp(8)));p.addView(gap(10))
         p.addView(action("Back to inventory"){invCategory="Fish";show("Items")});p.addView(gap(12))
-        for(k in Catalog.fish.indices){
+        for(k in Catalog.fish.indices.filter{game.allowed(it.toString())}){
             val item=Catalog.fish[k];val group=vertical(10).apply{background=bg(panel,14)}
             val title=horizontal();title.addView(text(item.name,16f,white,true),LinearLayout.LayoutParams(0,-2,1f));title.addView(text("${game.discoveredCount(k)}/5",13f,mint,true));group.addView(title);group.addView(gap(8))
             val row=horizontal()
@@ -742,7 +838,7 @@ class MainActivity:Activity(){
     private fun wallpaper(){tank.save();try{startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,AquariumWallpaperService::class.java)))}catch(_:Exception){toast("Wallpaper picker unavailable")}}
     private fun switchToMaster(master:Boolean){
         if(!BuildConfig.DEBUG)return
-        tank.switchProfile(master);completedAwardsExpanded=false;awardCelebration=null;lastLevel=-1;audio.volumes(game.musicVolume,game.effectsVolume);filterMode=0;visibleFish=24;invCategory="Fish";shopCategory="Fish"
+        tank.switchProfile(master);completedAwardsExpanded=false;awardCelebration=null;lastLevel=-1;applyAudio();filterMode=0;visibleFish=24;invCategory="Fish";shopCategory="Fish"
         show(if(master)"Master" else "Tank");headerUpdate()
         toast(if(master)"Master test aquarium opened" else "Normal aquarium restored")
         if(!master){if(game.tutorialStep==-1)game.startTutorial();if(game.tutorialStep in 0..9)openGuideStep()}
@@ -752,9 +848,10 @@ class MainActivity:Activity(){
         heading(p,"Master Mode","PRIVATE TEST AQUARIUM · Regular progress is stored separately.")
         val summary=vertical(12).apply{background=bg(panel,14,0xffbfa16a.toInt())}
         summary.addView(text("Level 50   ·   Unlimited gold & food",16f,gold,true));summary.addView(gap(6))
-        summary.addView(text("70 variants available · All backgrounds · All decorations · All equipment",13f,white))
+        summary.addView(text(if(game.supporter)"80 variants available · All backgrounds and decorations" else "70 free variants · All free backgrounds and decorations",13f,white))
         summary.addView(gap(6));summary.addView(text("${game.activePets().size}/${game.capacity()} fish in tank",13f,mint,true));p.addView(summary);p.addView(gap(12))
         fun button(label:String,primary:Boolean=false,run:()->Unit){p.addView(action(label,primary,run=run));p.addView(gap(8))}
+        button("Test Supporter Pack & rewards",true){show("Supporter")}
         p.addView(text("Fish testing",17f,white,true));p.addView(gap(7))
         button("Choose exact fish & rarity",true){masterFishPicker(false)}
         button("Compare all 5 rarities of one species",true){masterFishPicker(true)}
@@ -785,13 +882,13 @@ class MainActivity:Activity(){
         button("Test fish death"){AlertDialog.Builder(this).setTitle("Test mortality?").setMessage("Only the first fish in your private Master aquarium will die.").setNegativeButton("Cancel",null).setPositiveButton("Test"){_,_->toast(game.masterDeath());tank.sync();show("Tank")}.show()}
         button("Send test health notification"){if(HealthAlerts.ready(this)){toast(if(HealthAlerts.test(this))"Test notification sent" else "Notifications unavailable")}else toast("Enable health alerts in Settings first")}
         button("Simulate elapsed time"){val hours=intArrayOf(1,6,24,48,72);AlertDialog.Builder(this).setTitle("Advance test time").setItems(hours.map{"$it hours"}.toTypedArray()){_,i->toast(game.masterAdvance(hours[i]));tank.resetFromSave();show("Tank")}.show()}
-        button("Reset test aquarium"){AlertDialog.Builder(this).setTitle("Reset Master Mode only?").setMessage("Your normal save will not be changed.").setNegativeButton("Cancel",null).setPositiveButton("Reset"){_,_->game.resetMaster();tank.resetFromSave();show("Master");toast("Test aquarium reset")}.show()}
+        button("Reset test aquarium"){AlertDialog.Builder(this).setTitle("Reset Master Mode only?").setMessage("Your normal save will not be changed.").setNegativeButton("Cancel",null).setPositiveButton("Reset"){_,_->game.resetMaster();applyAudio();tank.resetFromSave();show("Master");toast("Test aquarium reset")}.show()}
         button("Return to normal aquarium",true){switchToMaster(false)}
     }
     private fun masterFishPicker(compare:Boolean){
         if(!BuildConfig.DEBUG||!game.master)return
         val box=vertical(15)
-        val species=Spinner(this);species.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,Catalog.fish.map{it.name})
+        val species=Spinner(this);species.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,Catalog.fish.filter{game.allowed(it.id)}.map{it.name})
         box.addView(text("Species",14f,mint,true));box.addView(species);box.addView(gap(10))
         val rarity=Spinner(this);rarity.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,Rarity.values().map{it.label})
         if(!compare){box.addView(text("Rarity",14f,mint,true));box.addView(rarity)}
@@ -832,7 +929,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Habitat & Achievements Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Supporter Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
@@ -870,7 +967,16 @@ class MainActivity:Activity(){
         volume(audioBox,"Background music",game.musicVolume){game.musicVolume=it}
         volume(audioBox,"Sound effects",game.effectsVolume){game.effectsVolume=it}
         audioBox.addView(text("Music and effects play only inside the game. The live wallpaper is always silent.",12f,muted))
+        if(game.supporter){
+            audioBox.addView(gap(8));audioBox.addView(text("Ambient sound",15f,white,true));audioBox.addView(gap(5))
+            choices(audioBox,listOf("Calming music" to 0,"Gentle water" to 1),game.ambientMode){game.ambientMode=it;applyAudio()}
+        }
         val display=section("Display & motion")
+        if(game.supporter){
+            display.addView(text("Lighting color",15f,white,true));display.addView(gap(5))
+            choices(display,listOf("Natural" to 0,"Aqua" to 1),game.lightingPalette){game.lightingPalette=it}
+            choices(display,listOf("Amethyst" to 2,"Amber" to 3),game.lightingPalette){game.lightingPalette=it}
+        }
         display.addView(text("Game frame rate",15f,white,true));display.addView(gap(5))
         choices(display,listOf("Battery · 30" to 30,"Smooth · 60" to 60),game.fps){game.fps=it}
         display.addView(text("Wallpaper quality",15f,white,true));display.addView(gap(5))
@@ -900,11 +1006,17 @@ class MainActivity:Activity(){
         }
         val general=section("Game & saves")
         link(general,"Set live wallpaper"){wallpaper()}
+        link(general,"Relaxation mode · Hide controls"){enterRelaxation()}
+        link(general,"Supporter Pack & optional gifts"){show("Supporter")}
+        if(game.supporter)link(general,"Name your aquarium"){
+            val edit=EditText(this).apply{setText(game.aquariumName);hint="Aquarium name";filters=arrayOf(android.text.InputFilter.LengthFilter(24))}
+            AlertDialog.Builder(this).setTitle("Aquarium name").setView(edit).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->game.aquariumName=edit.text.toString().trim().replace(Regex("[\r\n\t]+")," ").take(24);game.save();headerUpdate();show("Settings",true)}.show()
+        }
         if(!game.master)link(general,"Replay beginner tutorial"){game.startTutorial();openGuideStep()}
         link(general,"Copy save backup"){tank.save();val clip=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;clip.setPrimaryClip(ClipData.newPlainText(if(game.master)"Master test save" else "Living Aquarium save",game.toJson().toString()));toast("Save copied. Paste into a private note.")}
         link(general,"Restore save backup"){
             val edit=EditText(this).apply{hint="Paste save backup";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE}
-            AlertDialog.Builder(this).setTitle("Replace current save?").setMessage("Restoring replaces only the current profile. Normal and Master backups cannot be mixed.").setView(edit).setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->if(game.import(edit.text.toString())){tank.resetFromSave();lastLevel=-1;audio.volumes(game.musicVolume,game.effectsVolume);show("Tank");toast("Save restored")}else toast("Invalid save or wrong profile")}.show()
+            AlertDialog.Builder(this).setTitle("Replace current save?").setMessage("Restoring replaces only the current profile. Normal and Master backups cannot be mixed.").setView(edit).setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->if(game.import(edit.text.toString())){tank.resetFromSave();lastLevel=-1;applyAudio();show("Tank");toast("Save restored")}else toast("Invalid save or wrong profile")}.show()
         }
         if(BuildConfig.DEBUG){
             val test=section("Developer testing")
@@ -951,7 +1063,7 @@ class MainActivity:Activity(){
         if(requestCode==220){if(HealthAlerts.ready(this)){HealthAlerts.ensureScheduled(this,true);toast("Fish health alerts enabled")}else toast("Notification permission not granted");if(page=="Settings")show("Settings",true)}
     }
     override fun onPause(){if(::audio.isInitialized)audio.pause();super.onPause();if(::tank.isInitialized){tank.running=false;tank.save()}}
-    override fun onResume(){super.onResume();HealthAlerts.ensureScheduled(this);if(::tank.isInitialized){tank.sync();tank.running=page=="Tank";audio.volumes(game.musicVolume,game.effectsVolume);audio.resume();if(page=="Awards")show("Awards",true)}}
+    override fun onResume(){super.onResume();HealthAlerts.ensureScheduled(this);if(::tank.isInitialized){tank.sync();tank.running=page=="Tank";applyAudio();audio.resume();if(page=="Awards")show("Awards",true)}}
     override fun onDestroy(){if(::audio.isInitialized)audio.release();super.onDestroy()}
-    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(page=="Settings"){show(settingsReturn)}else if(page=="Book"){invCategory="Fish";show("Items")}else if(page!="Tank")show("Tank")else if(tank.decorateMode)tank.cancelPlacement()else if(tank.inspectMode){tank.inspectMode=false;updateMode()}else super.onBackPressed()}
+    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(relaxation){exitRelaxation()}else if(page=="Supporter"){show("Shop")}else if(page=="Settings"){show(settingsReturn)}else if(page=="Book"){invCategory="Fish";show("Items")}else if(page!="Tank")show("Tank")else if(tank.decorateMode)tank.cancelPlacement()else if(tank.inspectMode){tank.inspectMode=false;updateMode()}else super.onBackPressed()}
 }

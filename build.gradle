@@ -43,10 +43,18 @@ if (!mainSource.isFile() || !stateSource.isFile() || !appGradle.isFile() ||
         !file('app/src/main/res/raw/aquarium_loop.pcm').isFile() ||
         !file('app/src/main/res/drawable-nodpi/bg_gold.jpg').isFile() ||
         !file('app/src/main/res/drawable-nodpi/decor_hammock.png').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/bg_zen.jpg').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/bg_crystal.jpg').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/bg_atlantis.jpg').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/fish_atlas_14.png').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/fish_atlas_15.png').isFile() ||
+        !file('app/src/main/res/drawable-nodpi/decor_premium_oyster.png').isFile() ||
+        !file('app/src/main/res/raw/aquarium_water_loop.pcm').isFile() ||
+        !mainSource.getText('UTF-8').contains('private fun supporterPage(') ||
         !appGradle.getText('UTF-8').contains('buildFeatures { buildConfig true }')) {
-    throw new GradleException('Living Aquarium v2.2.3 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
+    throw new GradleException('Living Aquarium v2.3 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
 }
 def buildCode = appGradle.getText('UTF-8') =~ /versionCode\s+(\d+)/
-if (!buildCode.find() || buildCode.group(1).toInteger() < 17) {
-    throw new GradleException('Old application module: upload app/build.gradle from the 2.2.3 project (versionCode 17 or later).')
+if (!buildCode.find() || buildCode.group(1).toInteger() < 18) {
+    throw new GradleException('Old application module: upload app/build.gradle from the 2.3 project (versionCode 18 or later).')
 }

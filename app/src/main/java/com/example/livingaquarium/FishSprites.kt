@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 
-/** Fourteen original RGBA atlases, with five separately illustrated rarity
+/** Sixteen original RGBA atlases, with five separately illustrated rarity
  * tiles in each (common -> legendary). Individual tiles are cached by DetailedArt.
  * Grouping variants keeps the browser upload small enough to remain a single folder upload.
  */
@@ -25,7 +25,9 @@ object FishSprites {
         R.drawable.fish_atlas_10,
         R.drawable.fish_atlas_11,
         R.drawable.fish_atlas_12,
-        R.drawable.fish_atlas_13
+        R.drawable.fish_atlas_13,
+        R.drawable.fish_atlas_14,
+        R.drawable.fish_atlas_15
     )
     private val atlases=object:LruCache<Int,Bitmap>(10*1024*1024){
         override fun sizeOf(key:Int,value:Bitmap)=value.byteCount

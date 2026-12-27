@@ -19,11 +19,13 @@ object CreatureMotion {
         Profile(1.4f,1.0f,.62f,.35f,1.5f,4.0f,4.5f), // lionfish
         Profile(1.6f,.95f,.88f,.08f,.5f,1.5f,4.2f,.25f), // koi
         Profile(2.1f,1.15f,.72f,.30f,1.2f,3.2f,3.4f), // mandarin dragonet
-        Profile(.85f,.65f,.7f,.06f,.5f,1f,4.6f) // jelly
+        Profile(.85f,.65f,.7f,.06f,.5f,1f,4.6f), // jelly
+        Profile(1.6f,.95f,.88f,.08f,.5f,1.5f,4.2f,.25f), // butterfly koi
+        Profile(2.2f,1.15f,.80f,.12f,.8f,2.2f,3.2f,.15f) // emperor
     )
     fun profile(kind:Int)=profiles[kind.coerceIn(0,profiles.lastIndex)]
     // A render-only scale; original growth values, earnings and IDs are untouched.
-    private val visualScales=floatArrayOf(1f,.95f,.80f,.85f,.90f,.90f,.90f,1f,.90f,.75f,.75f,.80f,1f,.75f)
+    private val visualScales=floatArrayOf(1f,.95f,.80f,.85f,.90f,.90f,.90f,1f,.90f,.75f,.75f,.80f,1f,.75f,.80f,.90f)
     fun visualSize(kind:Int,growth:Float=0f)=Catalog.fish[kind].size*visualScales[kind]*(1.08f+growth*.002f)
     data class Zone(val low:Float,val high:Float)
     // Heights as fractions of the available water column, not fixed tracks.
@@ -31,7 +33,7 @@ object CreatureMotion {
         Zone(.18f,.65f),Zone(.14f,.69f),Zone(.31f,.84f),Zone(.28f,.78f),
         Zone(.13f,.63f),Zone(.20f,.78f),Zone(.22f,.73f),Zone(.81f,1f),
         Zone(.48f,.91f),Zone(.32f,.80f),Zone(.48f,.94f),Zone(.18f,.76f),
-        Zone(.83f,1f),Zone(.12f,.86f)
+        Zone(.83f,1f),Zone(.12f,.86f),Zone(.18f,.76f),Zone(.22f,.73f)
     )
     fun zone(kind:Int)=zones[kind.coerceIn(0,zones.lastIndex)]
     fun bottom(kind:Int)=kind==7||kind==12
@@ -54,7 +56,7 @@ object CreatureMotion {
     fun phaseRate(kind:Int,speed:Float)=when(kind){
         0,6->4.4f+42f*speed
         1,5->3.8f+38f*speed
-        2,3,9,10,11->2.5f+25f*speed
+        2,3,9,10,11,14,15->2.5f+25f*speed
         4->3.6f+27f*speed
         7->5.0f+38f*speed
         8->3.8f+35f*speed

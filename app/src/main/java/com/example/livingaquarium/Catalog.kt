@@ -17,7 +17,9 @@ object Catalog {
         Item("10","Lionfish","Fish",25,2200,"Legendary","Dramatic striped fins.",0xffd59364.toInt(),.06f,.21f),
         Item("11","Sapphire Koi","Fish",40,5000,"Legendary","A long, lustrous blue-and-white koi.",0xff67b9ed.toInt(),.09f,.22f),
         Item("12","Mandarin Dragonet","Fish",30,3000,"Legendary","Vivid swirling colors and fluttering fins. Hovers near the aquarium floor.",0xff35aec6.toInt(),.052f,.135f),
-        Item("13","Moonlight Jelly","Fish",50,8000,"Legendary","A translucent drifting bell.",0xffb2c0fa.toInt(),.04f,.21f)
+        Item("13","Moonlight Jelly","Fish",50,8000,"Legendary","A translucent drifting bell.",0xffb2c0fa.toInt(),.04f,.21f),
+        Item("14","Imperial Butterfly Koi","Fish",40,5000,"Legendary","Supporter species · long flowing fins and five distinct color patterns.",0xffffa158.toInt(),.09f,.22f),
+        Item("15","Emperor Angelfish","Fish",12,800,"Epic","Supporter species · elegant stripes and five distinctive color patterns.",0xff407cfb.toInt(),.12f,.17f)
     )
     val other=listOf(
         Item("food","Basic Flakes ×20","Food",1,30,"Common","Four flakes per serving."),
@@ -43,7 +45,11 @@ object Catalog {
         Item("lamp","Moonlight Lamp","Gear",12,450,"Rare","Tap to switch the tank between daylight and violet-blue light."),
         Item("pump","Air Pump","Gear",18,600,"Epic","Tap to toggle bubbles and slower water decay."),
         Item("auto","Auto Feeder","Gear",20,1500,"Epic","Tap to dispense a serving. Optional automatic feeding every 35s."),
-        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Tap to suction existing gold. Optional automatic collection of new gold.")
+        Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Tap to suction existing gold. Optional automatic collection of new gold."),
+        Item("premium_crystal","Mystic Crystal","Decor",1,0,"Supporter","A gentle pulsing crystal glow."),
+        Item("premium_oyster","Pearl Oyster","Decor",1,0,"Supporter","A slowly opening and closing pearl shell."),
+        Item("premium_lantern","Zen Lantern","Decor",1,0,"Supporter","Tap to switch its warm light on or off."),
+        Item("premium_anemone","Mystic Anemone","Decor",1,0,"Supporter","Soft pink tentacles drift gently in the water.")
     )
     const val DEFAULT_BACKGROUND="bg_classic"
     val backgrounds=listOf(
@@ -54,8 +60,16 @@ object Catalog {
         Item("bg_cave","Moonlit Cavern","Backgrounds",18,1250,"Epic","Slate cliffs, amethyst crystals and soft moonlight."),
         Item("bg_temple","Sunken Temple","Backgrounds",25,2000,"Epic","Ancient stone columns and submerged arches."),
         Item("bg_abyss","Luminous Abyss","Backgrounds",35,3200,"Legendary","Bioluminescent plants in deep violet water."),
-        Item("bg_gold","Golden Sanctuary","Backgrounds",45,4500,"Legendary","Warm amber rays and ornate underwater ruins.")
+        Item("bg_gold","Golden Sanctuary","Backgrounds",45,4500,"Legendary","Warm amber rays and ornate underwater ruins."),
+        Item("bg_zen","Zen Sanctuary","Backgrounds",1,0,"Supporter","A peaceful Japanese-inspired underwater garden."),
+        Item("bg_crystal","Crystal Paradise","Backgrounds",1,0,"Supporter","Glowing crystals in a pristine blue lagoon."),
+        Item("bg_atlantis","Lost Atlantis","Backgrounds",1,0,"Supporter","Elaborate underwater ruins in golden sunlight.")
     )
+    const val FREE_SPECIES=14
+    const val FREE_BACKGROUNDS=8
+    val supporterDecor=listOf("premium_crystal","premium_oyster","premium_lantern","premium_anemone")
+    val supporterBackgrounds=listOf("bg_zen","bg_crystal","bg_atlantis")
+    fun isPremium(id:String)=id in supporterDecor||id in supporterBackgrounds||id=="14"||id=="15"
     val all=fish+other+backgrounds
     fun get(id:String)=all.firstOrNull{it.id==id}
     fun threshold(level:Int)=100+5*(level-1)

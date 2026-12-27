@@ -13,7 +13,7 @@ object DecorHabitat {
         "wood","hammock"->1.32f
         else->1.15f
     }
-    fun sprite(id:String)=when(id){in SideDecor.ids->true;"plant","wood","cave","coral","ruins","chest","tunnel","hammock"->true;else->false}
+    fun sprite(id:String)=when(id){in SideDecor.ids->true;"plant","wood","cave","coral","ruins","chest","tunnel","hammock","premium_crystal","premium_oyster","premium_lantern","premium_anemone"->true;else->false}
     fun route(id:String,kind:Int,fromLeft:Boolean,size:Float=0f):Route? {
         val dir=if(fromLeft)1f else -1f
         fun p(x:Float,y:Float)=Point(x,y)

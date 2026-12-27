@@ -30,7 +30,7 @@ object Treasury {
     const val SLOTS=12
     fun lifetimeHours(chests:Int)=when{chests>=2->72;chests==1->48;else->24}
     fun limit(level:Int)=120+level.coerceIn(1,50)*12
-    private val baseGold=intArrayOf(5,6,8,10,14,12,16,7,18,20,26,38,30,45)
+    private val baseGold=intArrayOf(5,6,8,10,14,12,16,7,18,20,26,38,30,45,38,16)
     const val MAX_DROP=315
     fun amount(kind:Int,rarity:Rarity)= (baseGold[kind.coerceIn(0,baseGold.lastIndex)]*rarity.gold/5f).roundToInt().coerceIn(1,MAX_DROP)
     fun amount(p:Pet)=amount(p.kind,p.rarity)

@@ -31,8 +31,8 @@ object AquariumDepth {
             0,7->Body(s*.92f,s*.52f)
             1->Body(s*.93f,s*.76f)
             2->Body(s*.94f,s*.94f,true)
-            9,3,10->Body(s*.93f,s*.93f,true)
-            11->Body(s*.94f,s*.65f,true)
+            9,3,10,15->Body(s*.93f,s*.93f,true)
+            11,14->Body(s*.94f,s*.65f,true)
             else->Body(s*.91f,s*.76f,true)
         }
     }
