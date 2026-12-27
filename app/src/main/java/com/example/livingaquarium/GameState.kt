@@ -229,7 +229,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",26).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",27).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn).put("pumpOn",pumpOn).put("lastSeenUnlockLevel",lastSeenUnlockLevel)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
@@ -242,7 +242,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
             .put("testGiftGold",testGiftGold).put("testGiftFood",testGiftFood).put("testGiftPremium",testGiftPremium)
         val a=JSONArray();for(p in pets)a.put(JSONObject().put("id",p.id).put("kind",p.kind).put("rarity",p.rarity.ordinal).put("born",p.born).put("active",p.active).put("hunger",p.hunger.toDouble()).put("health",p.health.toDouble()).put("happy",p.happiness.toDouble()).put("growth",p.growth.toDouble()).put("nextGold",p.nextGold).put("period",p.period).put("nickname",p.nickname).put("illness",p.illness?.name ?: "").put("sickSince",p.sickSince).put("treatmentHours",p.treatmentHours.toDouble()).put("emergencyUsed",p.emergencyUsed).put("deadAt",p.deadAt).put("immuneUntil",p.immuneUntil))
         val b=JSONArray();for(d in drops)b.put(JSONObject().put("fish",d.fishId).put("made",d.made).put("expires",d.expires).put("amount",d.amount).put("slot",d.slot).put("rarity",d.rarity.ordinal))
-        val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
+        val c=JSONArray();placements.forEach{c.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()).put("lit",it.lit))}
         val equipment=JSONArray();gearPositions.values.forEach{equipment.put(JSONObject().put("id",it.id).put("x",it.x.toDouble()).put("y",it.y.toDouble()))}
         o.put("gearPositions",equipment)
         o.put("pets",a).put("drops",b).put("placements",c).put("gear",JSONArray(gear.toList())).put("seen",JSONArray(seen.toList())).put("rarities",JSONArray(seenRarities.toList())).put("claimed",JSONArray(claimed.toList())).put("earnedAwards",JSONArray(earnedAwards.toList()))
@@ -427,6 +427,15 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         return Placement(id,if(SideDecor.isSide(id))SideDecor.anchor(nx) else nx,ny)
     }
     private fun readPlacement(j:JSONObject,id:String,isGear:Boolean)=position(id,j.optDouble("x",.5).toFloat(),j.optDouble("y",.8).toFloat(),isGear)
+        .copy(lit=j.optBoolean("lit",if(id=="premium_lantern")premiumLanternOn else true))
+    // A placed lantern has independent, persistent state; the original
+    // global v2.3 switch is used only to migrate older saves.
+    fun toggleLantern(index:Int):Boolean?{
+        if(readOnly)return null
+        val d=placements.getOrNull(index) ?: return null
+        if(d.id!="premium_lantern"||!allowed(d.id))return null
+        val next=d.copy(lit=!d.lit);placements[index]=next;save();return next.lit
+    }
     private fun defaultGear(id:String)=when(id){
         "filter"->Placement(id,.89f,.27f)
         "lamp"->Placement(id,.50f,.09f)
@@ -441,7 +450,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     }
     fun moveDecor(index:Int,x:Float,y:Float,aspect:Float=1.5f,wallAspect:Float=0f):Boolean{
         val d=placements.getOrNull(index) ?: return false
-        val next=position(d.id,x,y,false);if(!DecorGeometry.fits(next,placements.filterIndexed{i,_->i!=index}+gearPositions.values,aspect,wallAspect))return false
+        val next=position(d.id,x,y,false).copy(lit=d.lit);if(!DecorGeometry.fits(next,placements.filterIndexed{i,_->i!=index}+gearPositions.values,aspect,wallAspect))return false
         placements[index]=next;save();return true
     }
     fun moveGear(id:String,x:Float,y:Float,aspect:Float=1.5f,wallAspect:Float=0f):Boolean{

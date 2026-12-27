@@ -25,6 +25,16 @@ object DecorHabitat {
                 Route(Behavior.ARCH,listOf(p(0f,-.55f),p(0f,.08f),p(0f,.08f),p(0f,-.55f),p(dir*.42f,-.60f))) else null
             // Two different mouths, not a straight horizontal path. Left opening
             // center is ~90,268; right opening is ~371,250 in the 448px sprite.
+            "premium_lantern"->if(kind in listOf(0,1,5,7,12))
+                Route(Behavior.ARCH,listOf(p(0f,-.55f),p(0f,.31f),p(0f,.31f),p(0f,-.55f),p(dir*.42f,-.60f))) else null
+            // Explore the water just in front of the oyster. Never enter the
+            // closing jaws; a fish cannot be trapped by the lid.
+            "premium_oyster"->if(kind in listOf(0,1,7,12))
+                Route(Behavior.PERCH,listOf(p(-dir*.65f,-.19f),p(0f,-.21f),p(dir*.65f,-.19f)),1,2.5f)else null
+            "premium_crystal"->if(kind in listOf(0,1,5,7,12))
+                Route(Behavior.PASS,listOf(p(-dir*.65f,-.10f),p(-dir*.25f,-.14f),p(dir*.28f,-.10f),p(dir*.65f,-.09f)))else null
+            "premium_anemone"->if(kind in listOf(0,1,5,7,12))
+                Route(Behavior.PASS,listOf(p(-dir*.65f,.02f),p(-dir*.22f,.04f),p(dir*.24f,.03f),p(dir*.65f,-.04f)))else null
             "tunnel"->if(kind in listOf(0,1,5,7,12)&&size<=.18f){
                 val left=p(-.29f,.10f);val right=p(.33f,.06f)
                 val points=listOf(p(-.64f,.27f),left,p(.03f,.08f),right,p(.65f,.24f))

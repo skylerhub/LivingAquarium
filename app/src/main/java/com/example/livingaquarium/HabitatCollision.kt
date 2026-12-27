@@ -31,9 +31,10 @@ object HabitatCollision {
         box(260,113,408,203),box(302,190,437,325),
         box(218,305,350,366)
     )
-    fun shaped(id:String)=id=="ruins"||id=="cave"||id=="tunnel"
+    fun shaped(id:String)=id=="ruins"||id=="cave"||id=="tunnel"||PremiumDecorCollision.shaped(id)
     fun span(id:String)=DecorGeometry.size(id)*DecorHabitat.scale(id)
     fun solids(index:Int,p:Placement,aspect:Float,z:Float):List<AquariumDepth.Solid>{
+        if(PremiumDecorCollision.shaped(p.id))return PremiumDecorCollision.solids(index,p,aspect,z)
         val local=when(p.id){"ruins"->arch;"cave"->cave;"tunnel"->tunnel;else->return emptyList()}
         val s=span(p.id);val y=p.y*aspect
         return local.map{b->AquariumDepth.Solid(index,z,DecorGeometry.Box(p.x+b.left*s,y+b.top*s,p.x+b.right*s,y+b.bottom*s))}
@@ -79,8 +80,13 @@ object HabitatCollision {
         // The approach and departure take place in water in front of/behind
         // the stone. In perspective the sand horizon is not a solid wall.
         val sand=TankTerrain.contact(theme,wallpaper,nearZ,kind,b,aspect)
-        for(py in listOf(260,250,270,240,280,230,290)){
-            val x=p.x+(230/448f-.5f)*s
+        val lantern=p.id=="premium_lantern"
+        val gateRows=if(lantern)listOf(365,360,370,355,375,350,380) else listOf(260,250,270,240,280,230,290)
+        val px=if(lantern)226f else 230f
+        for(py in gateRows){
+            // Reserve true empty volume, not the full placement box.
+            if(lantern&&!PremiumDecorCollision.lanternAperture(px,py.toFloat(),(b.hx+.004f)/s*448f,(b.hy+.004f)/s*448f))continue
+            val x=p.x+(px/448f-.5f)*s
             val y=p.y+(py/448f-.5f)*s/aspect
             if(y>sand-.006f||y<.06f||x-b.hx<.04f||x+b.hx>.96f)continue
             if(colliders.none{AquariumDepth.overlaps(x,y*aspect,b,it,.004f)})return Gate(x,y,entry,exit)

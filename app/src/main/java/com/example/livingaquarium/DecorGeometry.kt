@@ -2,7 +2,7 @@ package com.example.livingaquarium
 
 import kotlin.math.*
  
-data class Placement(val id:String,val x:Float,val y:Float)
+data class Placement(val id:String,val x:Float,val y:Float,val lit:Boolean=true)
 
 /** Conservative, art-specific placement footprints, in units of tank width.
  * A small gap is reserved even between irregular silhouettes. No old save is moved.

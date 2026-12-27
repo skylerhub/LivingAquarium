@@ -869,6 +869,12 @@ class MainActivity:Activity(){
         button("Test archway passage",true){show("Tank");tank.post{toast(tank.testHabitat("ruins"))}}
         button("Test tunnel passage",true){show("Tank");tank.post{toast(tank.testHabitat("tunnel"))}}
         button("Test cave shelter"){show("Tank");tank.post{toast(tank.testHabitat("cave"))}}
+        if(game.supporter){
+            button("Test Zen Lantern passage",true){show("Tank");tank.post{toast(tank.testHabitat("premium_lantern"))}}
+            button("Explore Mystic Crystal"){show("Tank");tank.post{toast(tank.testHabitat("premium_crystal"))}}
+            button("Explore Pearl Oyster"){show("Tank");tank.post{toast(tank.testHabitat("premium_oyster"))}}
+            button("Explore Mystic Anemone"){show("Tank");tank.post{toast(tank.testHabitat("premium_anemone"))}}
+        }
         button("Move equipment"){invCategory="Gear";show("Items")}
         button("Install / uninstall test equipment"){masterGearPicker()}
         button("Select any background"){invCategory="Backgrounds";show("Items")}
@@ -929,7 +935,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Supporter Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Living Decor Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
