@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /** Coordinates measured on the 448px sprite artwork: origin is item center. */
 object DecorHabitat {
-    enum class Behavior { PASS, TUNNEL, SHELTER, PERCH }
+    enum class Behavior { PASS, ARCH, TUNNEL, SHELTER, PERCH }
     data class Point(val x:Float,val y:Float)
     data class Route(val behavior:Behavior,val points:List<Point>,val restIndex:Int=-1,val seconds:Float=0f)
     fun scale(id:String)=when(id){
@@ -19,12 +19,13 @@ object DecorHabitat {
         fun p(x:Float,y:Float)=Point(x,y)
         fun foliage()=Route(Behavior.PASS,listOf(p(-dir*.65f,-.06f),p(-dir*.37f,-.06f),p(0f,-.06f),p(dir*.34f,-.06f),p(dir*.65f,-.06f)))
         return when(id){
-            // Enter the open lower end, pass under the arch, exit above/behind it.
-            "ruins"->if(kind in listOf(0,1,5)&&size<=.20f)
-                Route(Behavior.PASS,listOf(p(-dir*.53f,.43f),p(0f,.32f),p(0f,.03f),p(0f,-.36f),p(dir*.48f,-.58f))) else null
+            // The real gate is selected from the stone geometry in world units.
+            // Its entry/exit are at distinct depths, not a path through the arch crown.
+            "ruins"->if(kind in listOf(0,1,5,7,12))
+                Route(Behavior.ARCH,listOf(p(0f,-.55f),p(0f,.08f),p(0f,.08f),p(0f,-.55f),p(dir*.42f,-.60f))) else null
             // Two different mouths, not a straight horizontal path. Left opening
             // center is ~90,268; right opening is ~371,250 in the 448px sprite.
-            "tunnel"->if(kind in listOf(0,1,5)&&size<=.18f){
+            "tunnel"->if(kind in listOf(0,1,5,7,12)&&size<=.18f){
                 val left=p(-.29f,.10f);val right=p(.33f,.06f)
                 val points=listOf(p(-.64f,.27f),left,p(.03f,.08f),right,p(.65f,.24f))
                 Route(Behavior.TUNNEL,if(fromLeft)points else points.reversed())

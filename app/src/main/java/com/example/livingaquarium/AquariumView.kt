@@ -23,7 +23,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         var steerTargetX:Float=0f,var steerTargetY:Float=0f,var pressureTarget:Float=0f,
         var yieldDepth:Float=depth,var yieldTime:Float=0f,var escapeX:Float=0f,var escapeY:Float=0f,var escapeTime:Float=0f,var boundaryTime:Float=0f)
     // Visits are visual simulation state, not save data or a second source of rewards.
-    private data class Visit(val index:Int,val id:String,val x:Float,val y:Float,val route:DecorHabitat.Route,val points:List<DecorHabitat.Point>,val approach:List<DecorHabitat.Point>,val test:Boolean=false,
+    private data class Visit(val index:Int,val id:String,val x:Float,val y:Float,val route:DecorHabitat.Route,val points:List<DecorHabitat.Point>,val approach:List<DecorHabitat.Point>,var test:Boolean=false,val gate:HabitatCollision.Gate?=null,
                              var approachIndex:Int=0,var stage:Int=0,var restLeft:Float=route.seconds,var elapsed:Float=0f,var conceal:Float=0f,var progress:Float=0f,var segmentStartX:Float=0f,var segmentStartY:Float=0f)
     private data class DepthNode(val z:Float,val swimmer:Swimmer?=null,val item:Placement?=null)
     private val renderNodes=ArrayList<DepthNode>(60)
@@ -47,6 +47,8 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                     // Tiny fish may pass amongst leaves only via their authored route.
                     val root=DecorGeometry.Box(box.left,box.top+(box.bottom-box.top)*.70f,box.right,box.bottom)
                     listOf(AquariumDepth.Solid(i,z,box,largeOnly=true),AquariumDepth.Solid(i,z,root,strict=true))
+                }else if(HabitatCollision.shaped(d.id)){
+                    HabitatCollision.solids(i,d.copy(y=displayY(d.y)),aspect,z)
                 }else listOf(AquariumDepth.Solid(i,z,box,strict=true))
             }+state.gearPositions.entries.mapIndexedNotNull{i,e->
                 if(wallpaper&&!state.gearVisibleOnWallpaper(e.key))null else AquariumDepth.Solid(-1-i,AquariumDepth.objectZ(e.value.y,true),DecorGeometry.bounds(e.value.copy(y=displayY(e.value.y)),aspect),strict=true)
@@ -76,6 +78,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             val f=swimmers[i];val a=agents[i];val plan=plans[i]
             if(f.visit!=null){f.steerTargetX=0f;f.steerTargetY=0f;f.pressureTarget=0f;continue}
             var ox=0f;var oy=0f;var near=0f
+            val influences=mutableMapOf<Int,Triple<Float,Float,Float>>()
             val large=body(f,fishById[f.id]!!).large
             // Steer before the body hits placed equipment/decor. Strict
             // collision footprints from v2.2.1 remain the final safety check.
@@ -86,8 +89,9 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 val aheadX=a.x+a.vx*.50f;val aheadY=a.y+a.vy*.50f
                 val qx=aheadX.coerceIn(l,rr);val qy=aheadY.coerceIn(top,bottom)
                 val distance=hypot(aheadX-qx,aheadY-qy)
-                if(distance>=.105f)continue
-                val strength=((.105f-distance)/.105f).coerceIn(0f,1f)
+                val margin=if(solid.strict||solid.largeOnly).105f else .061f
+                if(distance>=margin)continue
+                val strength=((margin-distance)/margin).coerceIn(0f,1f)
                 // Nearest side of expanded footprint from current position.
                 var dx=a.x-a.x.coerceIn(l,rr);var dy=a.y-a.y.coerceIn(top,bottom)
                 var norm=hypot(dx,dy)
@@ -98,8 +102,13 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 }
                 val ux=dx/norm;val uy=dy/norm
                 val side=if(abs(a.vx*uy-a.vy*ux)>.025f){if(a.vx*uy-a.vy*ux>=0f)1f else -1f}else if(f.id%2L==0L)1f else -1f
-                ox+=(ux*.90f-uy*side*.55f)*strength;oy+=(uy*.90f+ux*side*.55f)*strength
-                near=max(near,strength*.75f)
+                val old=influences[solid.index]
+                if(old==null||strength>old.third){
+                    influences[solid.index]=Triple((ux*.90f-uy*side*.55f)*strength,(uy*.90f+ux*side*.55f)*strength,strength)
+                }
+            }
+            for(value in influences.values){
+                ox+=value.first;oy+=value.second;near=max(near,value.third*.75f)
             }
             f.steerTargetX=(plan.x+ox).coerceIn(-2f,2f);f.steerTargetY=(plan.y+oy).coerceIn(-2f,2f)
             f.pressureTarget=max(plan.pressure,near)
@@ -128,7 +137,8 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             visit!=null->{
                 val z=AquariumDepth.objectZ(visit.y)
                 when(visit.route.behavior){
-                    DecorHabitat.Behavior.TUNNEL,DecorHabitat.Behavior.SHELTER->if(visit.stage==0||visit.stage==4)z+.19f else z
+                    DecorHabitat.Behavior.ARCH->if(visit.stage<=1)visit.gate!!.entryZ else visit.gate!!.exitZ
+                    DecorHabitat.Behavior.TUNNEL,DecorHabitat.Behavior.SHELTER->if(visit.stage<=1||visit.stage>=3)z+.21f else z
                     DecorHabitat.Behavior.PASS->z-.17f
                     DecorHabitat.Behavior.PERCH->z+.16f
                 }
@@ -139,7 +149,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             else->f.depthGoal
         }
         val safe=AquariumDepth.safeGoal(f.x,f.y*aspect,f.depth,goal,body(f,pet),blockers,visit?.index ?: Int.MIN_VALUE)
-        f.depth=AquariumDepth.ease(f.depth,safe,dt,if(visit!=null).95f else if(f.yieldTime>0f).85f else if(CreatureMotion.bottom(f.kind)).32f else .47f)
+        f.depth=AquariumDepth.ease(f.depth,safe,dt,if(visit?.route?.behavior==DecorHabitat.Behavior.ARCH)1.55f else if(visit!=null)1.15f else if(f.yieldTime>0f).85f else if(CreatureMotion.bottom(f.kind)).32f else .47f)
     }
     /** Block movement into a solid on the same depth plane. Heading and depth
      * both change smoothly; existing collisions can resolve without teleporting. */
@@ -383,7 +393,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         if(e.action==MotionEvent.ACTION_DOWN&&width>0&&height>0){
             val x=e.x/width;val y=e.y/height;val w=width.toFloat();val h=height.toFloat()
             if(inspectMode){
-                val f=fish.filter{hypot((it.x-x)*w,(it.y-y)*h)<w*max(.04f,CreatureMotion.visualSize(it.kind,fishById[it.id]?.growth ?: 0f)*AquariumDepth.scale(it.depth)*.85f)}
+                val f=fish.filter{(it.visit?.conceal ?: 0f)<.30f&&hypot((it.x-x)*w,(it.y-y)*h)<w*max(.04f,CreatureMotion.visualSize(it.kind,fishById[it.id]?.growth ?: 0f)*AquariumDepth.scale(it.depth)*.85f)}
                     .maxByOrNull{it.depth}
                 if(f!=null){inspect(f.id)}else feedback("Tap directly on a fish")
                 return true
@@ -407,16 +417,21 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         return p.id==v.id&&DecorHabitat.samePosition(p.x,v.x)&&DecorHabitat.samePosition(p.y,v.y)
     }
     private fun endVisit(f:Swimmer){
-        f.visit?.let{f.depthGoal=(AquariumDepth.objectZ(it.y)+if(it.route.behavior==DecorHabitat.Behavior.PASS)-.20f else .20f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX);f.depthTimer=4f};f.visit=null;f.habitatCooldown=6f+Random.nextFloat()*9f;f.timer=.4f
+        f.visit?.let{
+            val plane=AquariumDepth.objectZ(it.y)
+            f.depthGoal=if(it.gate!=null){if(it.stage>=2)it.gate.exitZ else it.gate.entryZ}
+                else (plane+if(it.route.behavior==DecorHabitat.Behavior.PASS)-.20f else .21f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX)
+            f.depthTimer=5f
+        };f.visit=null;f.habitatCooldown=5f+Random.nextFloat()*8f;f.timer=.4f
     }
     // Use a small visibility graph to reach the entrance without crossing OTHER
     // accessories. The route inside the reserved habitat is explicitly authored.
-    private fun approachPath(f:Swimmer,pet:Pet,target:DecorHabitat.Point,index:Int,aspect:Float):List<DecorHabitat.Point>?{
+    private fun approachPath(f:Swimmer,pet:Pet,target:DecorHabitat.Point,index:Int,aspect:Float,entryZ:Float=f.depth):List<DecorHabitat.Point>?{
         val blockers=updateSolids(aspect).filter{it.index!=index}
-        val envelope=body(f,pet)
+        val envelope=AquariumDepth.body(f.kind,CreatureMotion.visualSize(f.kind,pet.growth),max(f.depth,entryZ))
         val start=DecorHabitat.Point(f.x,f.y)
         val nodes=mutableListOf(start,target)
-        fun pointClear(p:DecorHabitat.Point)=p.x in .06f.. .94f&&p.y in .065f.. .96f&&AquariumDepth.blocked(p.x,p.y*aspect,f.depth,envelope,blockers)==null
+        fun pointClear(p:DecorHabitat.Point)=p.x in .06f.. .94f&&p.y in .065f.. .96f&&AquariumDepth.blocked(p.x,p.y*aspect,entryZ,envelope,blockers)==null
         fun distance(a:DecorHabitat.Point,b:DecorHabitat.Point)=hypot(a.x-b.x,(a.y-b.y)*aspect)
         fun clear(a:DecorHabitat.Point,b:DecorHabitat.Point):Boolean{
             val count=ceil(distance(a,b)/.022f).toInt().coerceAtLeast(1)
@@ -424,8 +439,10 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             return true
         }
         if(clear(start,target))return listOf(target)
-        for(s in blockers.sortedBy{b->min(hypot((b.box.left+b.box.right)*.5f-f.x,(b.box.top+b.box.bottom)*.5f-f.y*aspect),hypot((b.box.left+b.box.right)*.5f-target.x,(b.box.top+b.box.bottom)*.5f-target.y*aspect))}.take(if(wallpaper)4 else 7)){
-            val b=s.box
+        val ownerBounds=blockers.groupBy{it.index}.values.map{parts->
+            DecorGeometry.Box(parts.minOf{it.box.left},parts.minOf{it.box.top},parts.maxOf{it.box.right},parts.maxOf{it.box.bottom})
+        }
+        for(b in ownerBounds.sortedBy{b->min(hypot((b.left+b.right)*.5f-f.x,(b.top+b.bottom)*.5f-f.y*aspect),hypot((b.left+b.right)*.5f-target.x,(b.top+b.bottom)*.5f-target.y*aspect))}.take(if(wallpaper)4 else 7)){
             for(x in listOf(b.left-envelope.hx-.018f,b.right+envelope.hx+.018f))for(y in listOf((b.top-envelope.hy-.018f)/aspect,(b.bottom+envelope.hy+.018f)/aspect)){
                 val n=DecorHabitat.Point(x,y);if(pointClear(n))nodes.add(n)
             }
@@ -453,24 +470,48 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         val occupied=fish.mapNotNull{it.visit?.index}.toSet()
         val pet=fishById[f.id] ?: return false
         val aspect=h/w
+        // Favor available apertures, with random order inside the same class.
         val choices=state.placements.indices.filter{it !in occupied&&(only==null||state.placements[it].id==only)}
-            .shuffled().sortedBy{if(state.placements[it].id=="tunnel")0 else if(state.placements[it].id=="cave")1 else 2}
+            .shuffled().sortedBy{if(HabitatCollision.shaped(state.placements[it].id))0 else 1}
+        val size=CreatureMotion.visualSize(f.kind,pet.growth)
         for(i in choices){
             val d=state.placements[i]
             val left=if(SideDecor.isSide(d.id))d.x<.5f else f.x<d.x
-            val r=DecorHabitat.route(d.id,f.kind,left,CreatureMotion.visualSize(f.kind,pet.growth)) ?: continue
+            val r=DecorHabitat.route(d.id,f.kind,left,size) ?: continue
             val span=DecorGeometry.size(d.id)*DecorHabitat.scale(d.id)
             val cy=displayY(d.y)
+            val plane=AquariumDepth.objectZ(d.y)
             val enclosed=r.behavior==DecorHabitat.Behavior.TUNNEL||r.behavior==DecorHabitat.Behavior.SHELTER
+            val arch=r.behavior==DecorHabitat.Behavior.ARCH
+            val gate=if(arch){HabitatCollision.archGate(d.copy(y=cy),aspect,plane,f.depth,f.kind,size,state.backgroundId,wallpaper) ?: continue} else null
+            val entryZ=gate?.entryZ ?: (plane+if(r.behavior==DecorHabitat.Behavior.PASS)-.17f else .21f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX)
+            val env=AquariumDepth.body(f.kind,size,max(f.depth,entryZ))
             val pts=r.points.map{pt->DecorHabitat.Point(d.x+pt.x*span,cy+pt.y*span/aspect)}.toMutableList()
             val box=DecorGeometry.bounds(d.copy(y=cy),aspect)
-            if(enclosed){
-                // Bottom habitats can project onto the sand. Their actual aperture
-                // remains valid. Approach from above in front, not through the sand.
+            val blockers=updateSolids(aspect)
+            if(gate!=null){
+                val approachY=(min(swimBottom(f,pet,aspect),(box.top-env.hy-.025f)/aspect)).coerceAtLeast(.08f)
+                val start=DecorHabitat.Point(gate.x,approachY)
+                val middle=DecorHabitat.Point(gate.x,gate.y)
+                // Ascend on the opposite side after traversing depth; do not
+                // continue vertically through the crown of the arch at its plane.
+                val exit=DecorHabitat.Point((gate.x+(if(left)1f else -1f)*.11f).coerceIn(.09f,.91f),approachY)
+                pts.clear();pts.addAll(listOf(start,middle,middle,start,exit))
+                val near=max(gate.entryZ,gate.exitZ)
+                val entryBody=AquariumDepth.body(f.kind,size,near)
+                if(pts.any{AquariumDepth.blocked(it.x,it.y*aspect,gate.entryZ,entryBody,blockers,i)!=null||
+                            AquariumDepth.blocked(it.x,it.y*aspect,gate.exitZ,entryBody,blockers,i)!=null})continue
+                if((0..10).any{k->
+                    val z=gate.entryZ+(gate.exitZ-gate.entryZ)*k/10f
+                    AquariumDepth.blocked(gate.x,gate.y*aspect,z,HabitatCollision.portalBody(f.kind,size,z),blockers,i)!=null
+                })continue
+            }else if(enclosed){
+                if(!HabitatCollision.enclosedFits(d.id,f.kind,size,plane,r))continue
+                // Approach in front of the habitat from above. The fish physically
+                // turns at the real mouth; its visible interior is aperture-clipped.
                 for(k in listOf(0,pts.lastIndex)){
                     val portal=pts[if(k==0)1 else pts.lastIndex-1]
-                    val bb=body(f,pet)
-                    val y=min(swimBottom(f,pet,aspect),(box.top-bb.hy-.016f)/aspect).coerceAtLeast(.08f)
+                    val y=min(swimBottom(f,pet,aspect),(box.top-env.hy-.016f)/aspect).coerceAtLeast(.08f)
                     pts[k]=DecorHabitat.Point(portal.x.coerceIn(.08f,.92f),y)
                 }
                 if(pts.drop(1).dropLast(1).any{it.x !in .04f.. .96f||it.y !in .07f.. .98f})continue
@@ -478,12 +519,21 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 for(k in pts.indices)pts[k]=DecorHabitat.Point(pts[k].x.coerceIn(.065f,.935f),pts[k].y.coerceIn(.065f,.94f))
                 if(pts[pts.size/2].y>swimBottom(f,pet,aspect)&&!CreatureMotion.bottom(f.kind))continue
             }
-            val path=approachPath(f,pet,pts.first(),i,aspect) ?: continue
-            // Reserve only routes whose projected entrance/exit aren't obstructed.
-            val blockers=updateSolids(aspect)
-            if(pts.any{AquariumDepth.blocked(it.x,it.y*aspect,f.depth,body(f,pet),blockers,i)!=null})continue
-            f.visit=Visit(i,d.id,d.x,d.y,r,pts,path,test,segmentStartX=f.x,segmentStartY=f.y)
-            f.rest=0f
+            val path=approachPath(f,pet,pts.first(),i,aspect,entryZ) ?: continue
+            if(pts.any{AquariumDepth.blocked(it.x,it.y*aspect,entryZ,env,blockers,i)!=null})continue
+            // Check continuous route segments at both sides of arch; other items
+            // can never be bypassed by the reserved passage.
+            fun safeSegment(a:DecorHabitat.Point,b:DecorHabitat.Point,z:Float):Boolean{
+                val count=max(1,ceil(hypot(a.x-b.x,(a.y-b.y)*aspect)/.018f).toInt())
+                val body=AquariumDepth.body(f.kind,size,z)
+                return (0..count).all{k->
+                    val t=k.toFloat()/count
+                    AquariumDepth.blocked(a.x+(b.x-a.x)*t,(a.y+(b.y-a.y)*t)*aspect,z,body,blockers,i)==null
+                }
+            }
+            if(pts.zipWithNext().any{(a,b)->!safeSegment(a,b,entryZ)||(gate!=null&&!safeSegment(a,b,gate.exitZ))})continue
+            f.visit=Visit(i,d.id,d.x,d.y,r,pts,path,test,gate,segmentStartX=f.x,segmentStartY=f.y)
+            f.rest=0f;f.escapeTime=0f
             return true
         }
         return false
@@ -492,19 +542,30 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         if(!state.master||wallpaper)return "Master Mode only"
         if(state.placements.none{it.id==id})return "Place ${Catalog.get(id)?.name} first"
         if(width<=0||height<=0)return "Open the tank and retry"
-        inspectMode=false;endDecorating(false);fish.forEach{if(it.visit!=null)endVisit(it)}
+        inspectMode=false;endDecorating(false)
+        val existing=fish.firstOrNull{it.visit?.let{v->v.id==id&&visitValid(v)}==true}
+        if(existing!=null){
+            existing.visit!!.test=true
+            return "Watching ${Catalog.fish[existing.kind].name} #${existing.id} explore ${Catalog.get(id)?.name}"
+        }
+        fish.forEach{if(it.visit?.stage==0)endVisit(it)}
         val w=width.toFloat();val h=height.toFloat()
         fun suitable()=fish.filter{f->fishById[f.id]?.let{!it.dead&&it.health>=45f&&it.illness==null&&DecorHabitat.route(id,f.kind,true)!=null}==true}.sortedBy{f->state.placements.filter{it.id==id}.minOf{d->hypot(f.x-d.x,(f.y-d.y)*h/w)}}
         var candidates=suitable()
         if(candidates.isEmpty()&&state.activePets().size<state.capacity()){state.masterSpawn(0,Rarity.COMMON);syncFish();candidates=suitable()}
-        val f=candidates.firstOrNull{startVisit(it,w,h,id,true)} ?: return "No clear route. Add a healthy small fish or move nearby equipment."
+        var f=candidates.firstOrNull{startVisit(it,w,h,id,true)}
+        if(f==null&&state.activePets().size<state.capacity()&&candidates.none{it.kind==0}){
+            state.masterSpawn(0,Rarity.COMMON);syncFish()
+            f=suitable().firstOrNull{startVisit(it,w,h,id,true)}
+        }
+        if(f==null)return "No clear route. Add a healthy small Neon Tetra or move nearby equipment."
         return "Testing ${Catalog.get(id)?.name} with ${Catalog.fish[f.kind].name} #${f.id}"
     }
     private fun advanceVisit(f:Swimmer,pet:Pet,dt:Float,w:Float,h:Float,feeding:Boolean,blockers:List<AquariumDepth.Solid>):Boolean{
         val v=f.visit ?: return false
-        if(!visitValid(v)||decorateMode||inspectMode){endVisit(f);return false}
+        if(!visitValid(v)||((decorateMode||inspectMode)&&v.stage==0)){endVisit(f);return false}
         v.elapsed+=dt
-        if(v.elapsed>65f){endVisit(f);return false}
+        if(v.elapsed>65f){if(v.test&&!wallpaper)feedback("Passage interrupted · try a clearer approach");endVisit(f);return false}
         if(feeding&&!v.test){
             if(v.stage==0){endVisit(f);return false}
             // Finish the connected route rather than teleporting through solid walls.
@@ -518,9 +579,25 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         val distance=hypot(dx,dy)
         val total=hypot(tx-v.segmentStartX,(ty-v.segmentStartY)*h/w).coerceAtLeast(.008f)
         v.progress=(1f-distance/total).coerceIn(0f,1f)
-        val arrived=distance<.006f
-        val approachZ=AquariumDepth.objectZ(v.y)+if(route.behavior==DecorHabitat.Behavior.PASS)-.17f else .19f
-        val liningUp=v.stage==0&&v.approachIndex==v.approach.lastIndex&&abs(f.depth-approachZ.coerceIn(AquariumDepth.MIN,AquariumDepth.MAX))>.055f
+        val arrived=distance<(if(v.gate!=null).0015f else .006f)
+        val plane=AquariumDepth.objectZ(v.y)
+        val approachZ=v.gate?.entryZ ?: (plane+if(route.behavior==DecorHabitat.Behavior.PASS)-.17f else .21f).coerceIn(AquariumDepth.MIN,AquariumDepth.MAX)
+        val liningUp=v.stage==0&&v.approachIndex==v.approach.lastIndex&&abs(f.depth-approachZ)>.035f
+        if(v.gate!=null&&v.stage==2){
+            // Turn toward/away from the viewer and actually traverse depth at
+            // the aperture. Keep the body at the verified gate, without
+            // teleporting through a pillar or drawing through its surface.
+            val b=HabitatCollision.portalBody(f.kind,CreatureMotion.visualSize(f.kind,pet.growth),f.depth)
+            if(AquariumDepth.blocked(f.x,f.y*h/w,f.depth,b,blockers,v.index)!=null){if(v.test&&!wallpaper)feedback("Passage blocked · move nearby equipment");endVisit(f);return false}
+            f.speed=SwimSteering.smooth(f.speed,.018f,dt,3f)
+            f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)
+            v.progress=(1f-abs(v.gate.exitZ-f.depth)/abs(v.gate.exitZ-v.gate.entryZ).coerceAtLeast(.01f)).coerceIn(0f,1f)
+            if(abs(f.depth-v.gate.exitZ)<.022f){v.stage++;v.progress=0f;v.segmentStartX=f.x;v.segmentStartY=f.y}
+            return true
+        }
+        if(v.stage==0&&v.approachIndex==0&&v.elapsed<3.5f&&abs(f.depth-approachZ)>.065f){
+            f.speed=SwimSteering.smooth(f.speed,0f,dt,4f);f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed);return true
+        }
         val resting=v.stage==route.restIndex&&arrived&&v.restLeft>0f
         if(resting){
             f.speed*=exp(-dt*6f);v.restLeft=(v.restLeft-dt).coerceAtLeast(0f)
@@ -535,7 +612,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             val nx=f.x+dx/distance*travel;val ny=f.y+dy/distance*travel*w/h
             // The reserved route may intersect only its own habitat, never other solids.
             val hit=AquariumDepth.blocked(nx,ny*h/w,f.depth,body(f,pet),blockers,v.index)
-            if(hit!=null){endVisit(f);f.depthGoal=AquariumDepth.side(f.depth,hit);return false}
+            if(hit!=null){if(v.test&&!wallpaper)feedback("Passage blocked · move nearby equipment");endVisit(f);f.depthGoal=AquariumDepth.side(f.depth,hit);return false}
             f.x=nx;f.y=ny
             f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)
         }
@@ -545,11 +622,12 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         // shrinks the fish as it turns into the opening; the solid wall hides it.
         if(route.behavior==DecorHabitat.Behavior.TUNNEL||route.behavior==DecorHabitat.Behavior.SHELTER){
             val t=v.progress*v.progress*(3f-2f*v.progress)
-            v.conceal=when(v.stage){0->0f;1->.45f*t;2->.45f+.55f*t;3->1f-.55f*t;else->.45f*(1f-t)}
+            v.conceal=when(v.stage){0->0f;1->.32f*((t-.60f)/.40f).coerceIn(0f,1f);2->.32f+.68f*t;3->1f-.68f*t;else->.32f*(1f-t)}
         }
         if(arrived&&!resting&&!liningUp){
             if(v.stage==0&&v.approachIndex<v.approach.lastIndex){v.approachIndex++;v.segmentStartX=f.x;v.segmentStartY=f.y;return true}
-            if(v.stage>=route.points.lastIndex){endVisit(f);return true}
+            if(v.stage>=route.points.lastIndex){if(v.test&&!wallpaper)feedback("Passage complete · ${Catalog.get(v.id)?.name}");endVisit(f);return true}
+            if(v.gate!=null&&v.stage==1){f.x=v.gate.x;f.y=v.gate.y}
             v.stage++;v.segmentStartX=f.x;v.segmentStartY=f.y;v.progress=0f
         }
         return true
@@ -604,7 +682,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             updateDepth(f,pet,dt,h/w,blockers,target!=null)
             f.habitatCooldown-=dt
             if(f.visit==null&&pet.health>=45f&&(pet.illness==null||pet.treatmentHours>0f)&&f.habitatCooldown<=0f&&clock>=nextHabitatAttempt&&target==null&&!inspectMode&&!decorateMode){
-                f.habitatCooldown=4f+Random.nextFloat()*5f;nextHabitatAttempt=clock+.4f
+                f.habitatCooldown=3.5f+Random.nextFloat()*5f;nextHabitatAttempt=clock+.4f
                 startVisit(f,w,h)
             }
             if(pet.illness!=null&&pet.treatmentHours<=0f&&f.visit?.stage==0)endVisit(f)
@@ -716,7 +794,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         val fSign=if(f.face>=0)1f else -1f
         val v=f.visit
         val perched=v!=null&&v.route.behavior==DecorHabitat.Behavior.PERCH&&v.stage==v.route.restIndex&&f.speed<.012f
-        val tilt=when{
+        val tiltBase=when{
             pet.dead->if(f.kind==7||f.kind==12)0f else 180f*f.deathPose
             f.kind==12->sin(f.heading)*f.face*9f
             f.kind==4->sin(f.heading)*f.face*19f
@@ -726,12 +804,20 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             f.kind==7->if(f.burst>0f)(sin(f.heading)*fSign*18f) else 0f
             else->(sin(f.heading)*f.face*25f+(if(pet.illness==Illness.FIN_ROT)sin(clock*2.1f+f.phase)*4f else 0f)).coerceIn(-32f,32f)
         }
-        val inside=v!=null&&(v.route.behavior==DecorHabitat.Behavior.TUNNEL||v.route.behavior==DecorHabitat.Behavior.SHELTER)&&!inspectMode&&!decorateMode
+        val passage=if(v==null)1f else if(v.gate!=null){
+            val t=v.progress*v.progress*(3f-2f*v.progress)
+            when(v.stage){1->1f-(1f-HabitatCollision.ARCH_FACE)*t;2->HabitatCollision.ARCH_FACE;3->HabitatCollision.ARCH_FACE+(1f-HabitatCollision.ARCH_FACE)*t;else->1f}
+        }else if(v.route.behavior==DecorHabitat.Behavior.TUNNEL||v.route.behavior==DecorHabitat.Behavior.SHELTER){
+            val t=v.progress*v.progress*(3f-2f*v.progress)
+            when(v.stage){1->1f-(1f-HabitatCollision.ARCH_FACE)*t;2,3->HabitatCollision.ARCH_FACE;4->HabitatCollision.ARCH_FACE+(1f-HabitatCollision.ARCH_FACE)*t;else->1f}
+        }else 1f
+        val tilt=tiltBase*((passage-HabitatCollision.ARCH_FACE)/(1f-HabitatCollision.ARCH_FACE)).coerceIn(0f,1f)
+        val inside=v!=null&&(v.route.behavior==DecorHabitat.Behavior.TUNNEL||v.route.behavior==DecorHabitat.Behavior.SHELTER)
         val conceal=if(inside)v!!.conceal else 0f
         if(inside&&conceal>.995f)return
         val baseSize=CreatureMotion.visualSize(f.kind,pet.growth)*w*AquariumDepth.scale(f.depth)
         val size=baseSize*(1f-.50f*conceal)
-        val face=if(f.kind==13)1f else fSign*max(.10f,abs(f.face))*(1f-.72f*conceal)
+        val face=if(f.kind==13)1f else fSign*max(.10f,abs(f.face))*passage*(1f-.72f*conceal)
         if(f.kind==12&&f.visit==null&&!pet.dead){
             // Subtle substrate shadow appears beneath the hovering fish.
             val yy=ground(f,pet,h/w)*h+size*.46f
@@ -739,7 +825,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         // Only the near-mouth part of an underground visit is drawn in the
         // aperture, not the whole fish behind a transparent PNG.
-        val clip=if(inside&&v!=null&&(v.stage==2||v.stage==3||conceal>.30f)){
+        val clip=if(inside&&v!=null&&(v.stage==2||v.stage==3||(v.stage==1&&v.progress>.90f)||(v.stage==4&&v.progress<.12f))){
             val portal=v.route.points[if(v.stage<=2)1 else 3]
             val span=objectSize(v.id,w)*DecorHabitat.scale(v.id)
             val cx=v.x*w;val cy=displayY(v.y)*h
@@ -754,7 +840,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         art.fish(c,f.kind,f.x*w,f.y*h,size,f.phase,face,tilt,pet.rarity,state.rarityEffects&&!pet.dead&&pet.illness==null&&(!wallpaper||state.wallpaperFps!=20),wallpaper,AquariumDepth.haze(f.depth),if(pet.dead)1f else (1f-Ecosystem.activity(pet)),if(pet.dead)null else pet.illness)
         if(layer>=0)c.restoreToCount(layer)
         if(clip>=0)c.restoreToCount(clip)
-        if(inspectMode&&!wallpaper){color(pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,baseSize*.65f,p);p.style=Paint.Style.FILL}
+        if(!wallpaper&&conceal<.30f&&(inspectMode||v?.test==true)){color(if(v?.test==true&&!inspectMode)0xffeec876.toInt() else pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,baseSize*.65f,p);p.style=Paint.Style.FILL}
     }
     override fun onDraw(c:Canvas){
         super.onDraw(c);val w=width.toFloat();val h=height.toFloat();if(w<1f||h<1f)return
@@ -810,7 +896,8 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             val z=if(v!=null&&visitValid(v)){
                 val plane=AquariumDepth.objectZ(v.y)
                 when(v.route.behavior){
-                    DecorHabitat.Behavior.TUNNEL,DecorHabitat.Behavior.SHELTER->if(v.stage==0)max(f.depth,plane+.012f) else plane+.012f
+                    DecorHabitat.Behavior.TUNNEL,DecorHabitat.Behavior.SHELTER->if(v.stage<=1||v.stage==4)f.depth else plane+.012f
+                    DecorHabitat.Behavior.ARCH->f.depth
                     DecorHabitat.Behavior.PASS->plane-.012f
                     DecorHabitat.Behavior.PERCH->plane+.018f
                 }

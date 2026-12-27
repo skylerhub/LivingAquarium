@@ -42,6 +42,10 @@ class MainActivity:Activity(){
     private lateinit var storeButton:TextView
     private lateinit var doneButton:TextView
     private lateinit var nav:LinearLayout
+    private var awardsBadge:TextView?=null
+    private var awardsNav:View?=null
+    private var completedAwardsExpanded=false
+    private var awardCelebration:String?=null
     private lateinit var tankPanel:LinearLayout
     private lateinit var tutorialBox:LinearLayout
     private lateinit var masterQuick:TextView
@@ -173,6 +177,12 @@ class MainActivity:Activity(){
             notificationButton.text=label;notificationButton.background=glassButton(if(count>0)0xffb47545.toInt() else 0xff276677.toInt(),34)
         }
         notificationButton.contentDescription="$count aquarium notifications"
+        val unclaimed=game.awardGroups().ready.size
+        awardsBadge?.let{badge->
+            badge.text=unclaimed.toString()
+            badge.visibility=if(unclaimed>0)View.VISIBLE else View.GONE
+        }
+        awardsNav?.contentDescription=if(unclaimed>0)"Awards, $unclaimed rewards ready to claim" else "Awards"
     }
     private data class Notice(val title:String,val detail:String,val button:String,val color:Int,val run:()->Unit)
     private fun notices():List<Notice>{
@@ -192,7 +202,7 @@ class MainActivity:Activity(){
         if(hungry>0)list.add(Notice("$hungry hungry fish","Feed them when convenient","Open tank",mint){show("Tank")})
         val dead=game.deceasedPets().count{it.active}
         if(dead>0)list.add(Notice("$dead fish passed away","Visit the aquarium memorial","Open Care",muted){show("Care")})
-        val rewards=game.awards().count{it.id !in game.claimed&&it.progress>=it.target}
+        val rewards=game.awardGroups().ready.size
         if(rewards>0)list.add(Notice("$rewards achievement rewards","Your achievements are ready to claim","View awards",gold){show("Awards")})
         if(game.canDaily())list.add(Notice("Daily gift available","+100 gold and 20 food","Claim gift",gold){toast(game.daily());headerUpdate();if(page=="Care")show("Care",true)})
         val unlocked=game.unseenUnlocks()
@@ -278,11 +288,21 @@ class MainActivity:Activity(){
             }
             scroll.addView(contents);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));body.addView(outer,FrameLayout.LayoutParams(-1,-1));menu=outer;menuScroll=scroll;scroll.post{scroll.scrollTo(0,oldScroll)};if(!preserve){outer.alpha=.65f;outer.animate().alpha(1f).setDuration(200L).start()}
         }else tank.sync()
-        nav.removeAllViews()
+        nav.removeAllViews();awardsBadge=null;awardsNav=null
         for(name in listOf("Tank","Shop","Items","Care","Awards")){
             val active=name==next||(name=="Items"&&next=="Book")
             val b=vertical(4).apply{if(active)background=glassButton(0xff286c78.toInt(),20);gravity=Gravity.CENTER;isClickable=true;isFocusable=true;isSoundEffectsEnabled=false;contentDescription=name;setOnClickListener{sound();show(name)}}
-            b.addView(OceanIcon(name,if(active)mint else muted),LinearLayout.LayoutParams(dp(26),dp(26)))
+            if(name=="Awards"){
+                val iconBox=FrameLayout(this)
+                iconBox.addView(OceanIcon(name,if(active)mint else muted),FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER))
+                val badge=text("",10f,navy,true).apply{
+                    gravity=Gravity.CENTER;minWidth=dp(18);setPadding(dp(3),0,dp(3),0)
+                    background=bg(gold,12);visibility=View.GONE
+                }
+                iconBox.addView(badge,FrameLayout.LayoutParams(-2,dp(17),Gravity.TOP or Gravity.END))
+                b.addView(iconBox,LinearLayout.LayoutParams(dp(51),dp(26)))
+                awardsBadge=badge;awardsNav=b
+            }else b.addView(OceanIcon(name,if(active)mint else muted),LinearLayout.LayoutParams(dp(26),dp(26)))
             b.addView(text(name,11f,if(active)white else muted,true).apply{gravity=Gravity.CENTER})
             nav.addView(b,LinearLayout.LayoutParams(0,dp(54),1f).apply{setMargins(dp(2),0,dp(2),0)})
         }
@@ -651,11 +671,70 @@ class MainActivity:Activity(){
         if(game.feeds+game.premium==0&&game.coins<30){p.addView(action("Emergency food supply"){toast(game.rescueFood());show("Care",true)});p.addView(gap(10))}
         val section=vertical(14).apply{background=bg(panel)};section.addView(text("Equipment",16f,white,true));section.addView(gap(8));for(id in listOf("filter","pump","lamp","auto","collector"))section.addView(text("${Catalog.get(id)?.name}  ·  ${if(id in game.gear)"Installed" else "Not installed"}",13f,muted));p.addView(section)
     }
-    private fun awards(p:LinearLayout){heading(p,"Achievements","Earn rewards for caring, collecting, and exploring.")
-        for(a in game.awards()){
-            val box=vertical(14).apply{background=bg(panel)};val done=a.id in game.claimed
-            box.addView(text("★  ${a.name}",17f,gold,true));box.addView(gap(6));box.addView(text(a.description,13f,muted));box.addView(gap(9));val b=bar();b.max=a.target;b.progress=a.progress.coerceAtMost(a.target);box.addView(b,LinearLayout.LayoutParams(-1,dp(8)));box.addView(gap(7));box.addView(text("${a.progress.coerceAtMost(a.target)}/${a.target}   ·   ${a.reward} gold",13f,white));box.addView(gap(9));box.addView(action(if(done)"Claimed" else "Claim reward",true,!done&&a.progress>=a.target){playReward();toast(game.claim(a));show("Awards",true)});p.addView(box);p.addView(gap(10))
+    private fun awardClaim(id:String?=null){
+        val result=if(id==null)game.claimAllAwards() else game.claimAward(id)
+        if(result.count>0){playReward();awardCelebration=if(game.master)"${result.count} test rewards claimed · ${result.reward} gold (Master)" else result.message();completedAwardsExpanded=false}
+        else toast(result.message())
+        // Re-sort and return to the top after claiming. No old scroll position
+        // can hide newly available rewards.
+        show("Awards")
+    }
+    private fun awards(p:LinearLayout){
+        val groups=game.awardGroups()
+        heading(p,"Achievements","${groups.earned} of ${groups.total} earned · ${groups.completed.size} claimed")
+        val summary=vertical(14).apply{background=bg(panel,22,if(groups.ready.isNotEmpty())gold else 0xff437485.toInt())}
+        val rewardRow=horizontal()
+        val symbol=OceanIcon("Awards",gold)
+        rewardRow.addView(symbol,LinearLayout.LayoutParams(dp(38),dp(38)).apply{rightMargin=dp(12)})
+        val lines=vertical()
+        lines.addView(text(if(groups.ready.isEmpty())"All caught up" else "${groups.ready.size} reward${if(groups.ready.size==1)"" else "s"} ready to claim",17f,if(groups.ready.isEmpty())mint else gold,true))
+        lines.addView(gap(5))
+        lines.addView(text(if(groups.ready.isEmpty())"Keep caring for your aquarium." else "${groups.readyGold} gold available",13f,muted))
+        rewardRow.addView(lines,LinearLayout.LayoutParams(0,-2,1f));summary.addView(rewardRow);summary.addView(gap(11))
+        val track=bar();track.max=groups.total.coerceAtLeast(1);track.progress=groups.earned
+        summary.addView(track,LinearLayout.LayoutParams(-1,dp(7)))
+        summary.addView(gap(11))
+        summary.addView(action("Claim All Rewards",true,groups.ready.isNotEmpty(),cue=""){awardClaim()})
+        val celebration=awardCelebration
+        if(celebration!=null){
+            awardCelebration=null
+            val glow=text("✓  $celebration",14f,gold,true).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(10),dp(8),dp(10));background=bg(0xff344b48.toInt(),14,gold);alpha=.35f}
+            summary.addView(gap(9));summary.addView(glow);glow.animate().alpha(1f).setDuration(480L).start()
         }
+        p.addView(summary);p.addView(gap(16))
+        fun section(title:String,n:Int){
+            p.addView(text("$title  ·  $n",16f,white,true));p.addView(gap(8))
+        }
+        fun card(a:Award,ready:Boolean,done:Boolean){
+            val box=vertical(12).apply{background=bg(panel,18,if(ready)gold else 0xff436e7b.toInt())}
+            val top=horizontal()
+            top.addView(text(a.name,15f,if(done)muted else if(ready)gold else white,true),LinearLayout.LayoutParams(0,-2,1f))
+            top.addView(text(if(done)"✓ Claimed" else "${a.reward} gold",12f,if(done)mint else gold,true))
+            box.addView(top);box.addView(gap(5));box.addView(text(a.description,12f,muted))
+            if(!done){
+                box.addView(gap(7));val b=bar();b.max=a.target;b.progress=a.progress.coerceAtMost(a.target)
+                box.addView(b,LinearLayout.LayoutParams(-1,dp(7)));box.addView(gap(5))
+                box.addView(text("${a.progress.coerceAtMost(a.target)} / ${a.target}",12f,if(ready)mint else muted,true))
+                if(ready){box.addView(gap(8));box.addView(action("Claim ${a.reward} gold",true,cue=""){awardClaim(a.id)})}
+            }
+            p.addView(box);p.addView(gap(8))
+        }
+        if(groups.ready.isNotEmpty()){section("Ready to claim",groups.ready.size);for(a in groups.ready)card(a,true,false);p.addView(gap(8))}
+        if(groups.progress.isNotEmpty()){section("In progress",groups.progress.size);for(a in groups.progress)card(a,false,false)}
+        // Compact, collapsed history rather than making players scroll past
+        // every claimed achievement. Toggle preserves the scroll position.
+        val history=vertical(10).apply{background=bg(panel,18)}
+        val toggle=action("Completed achievements  (${groups.completed.size})  "+if(completedAwardsExpanded)"▴" else "▾"){
+            completedAwardsExpanded=!completedAwardsExpanded
+            show("Awards",true)
+        }
+        history.addView(toggle)
+        if(completedAwardsExpanded){
+            history.addView(gap(6))
+            if(groups.completed.isEmpty())history.addView(text("No claimed achievements yet.",13f,muted))
+        }
+        p.addView(history);p.addView(gap(8))
+        if(completedAwardsExpanded)for(a in groups.completed)card(a,false,true)
         val next=Catalog.all.filter{it.level>game.level}.sortedBy{it.level}.take(5)
         if(next.isNotEmpty()){p.addView(text("Next unlocks",19f,white,true));p.addView(gap(9));for(i in next){p.addView(text("Level ${i.level}  ·  ${i.name}",14f,muted));p.addView(gap(7))}}
         p.addView(text("Every new level grants gold and 5 servings of food.",13f,mint,true));p.addView(gap(16))
@@ -663,7 +742,7 @@ class MainActivity:Activity(){
     private fun wallpaper(){tank.save();try{startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,AquariumWallpaperService::class.java)))}catch(_:Exception){toast("Wallpaper picker unavailable")}}
     private fun switchToMaster(master:Boolean){
         if(!BuildConfig.DEBUG)return
-        tank.switchProfile(master);lastLevel=-1;audio.volumes(game.musicVolume,game.effectsVolume);filterMode=0;visibleFish=24;invCategory="Fish";shopCategory="Fish"
+        tank.switchProfile(master);completedAwardsExpanded=false;awardCelebration=null;lastLevel=-1;audio.volumes(game.musicVolume,game.effectsVolume);filterMode=0;visibleFish=24;invCategory="Fish";shopCategory="Fish"
         show(if(master)"Master" else "Tank");headerUpdate()
         toast(if(master)"Master test aquarium opened" else "Normal aquarium restored")
         if(!master){if(game.tutorialStep==-1)game.startTutorial();if(game.tutorialStep in 0..9)openGuideStep()}
@@ -690,6 +769,7 @@ class MainActivity:Activity(){
         button("Open complete collection book"){show("Book")}
         p.addView(gap(6));p.addView(text("Items and equipment",17f,white,true));p.addView(gap(7))
         button("Test all decorations"){invCategory="Decor";show("Items")}
+        button("Test archway passage",true){show("Tank");tank.post{toast(tank.testHabitat("ruins"))}}
         button("Test tunnel passage",true){show("Tank");tank.post{toast(tank.testHabitat("tunnel"))}}
         button("Test cave shelter"){show("Tank");tank.post{toast(tank.testHabitat("cave"))}}
         button("Move equipment"){invCategory="Gear";show("Items")}
@@ -752,7 +832,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Natural Swimming Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Habitat & Achievements Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
@@ -871,7 +951,7 @@ class MainActivity:Activity(){
         if(requestCode==220){if(HealthAlerts.ready(this)){HealthAlerts.ensureScheduled(this,true);toast("Fish health alerts enabled")}else toast("Notification permission not granted");if(page=="Settings")show("Settings",true)}
     }
     override fun onPause(){if(::audio.isInitialized)audio.pause();super.onPause();if(::tank.isInitialized){tank.running=false;tank.save()}}
-    override fun onResume(){super.onResume();HealthAlerts.ensureScheduled(this);if(::tank.isInitialized){tank.sync();tank.running=page=="Tank";audio.volumes(game.musicVolume,game.effectsVolume);audio.resume()}}
+    override fun onResume(){super.onResume();HealthAlerts.ensureScheduled(this);if(::tank.isInitialized){tank.sync();tank.running=page=="Tank";audio.volumes(game.musicVolume,game.effectsVolume);audio.resume();if(page=="Awards")show("Awards",true)}}
     override fun onDestroy(){if(::audio.isInitialized)audio.release();super.onDestroy()}
     @Deprecated("Legacy back navigation") override fun onBackPressed(){if(page=="Settings"){show(settingsReturn)}else if(page=="Book"){invCategory="Fish";show("Items")}else if(page!="Tank")show("Tank")else if(tank.decorateMode)tank.cancelPlacement()else if(tank.inspectMode){tank.inspectMode=false;updateMode()}else super.onBackPressed()}
 }
