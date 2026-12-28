@@ -3,12 +3,12 @@ package com.example.livingaquarium
 import kotlin.math.*
 import kotlin.random.Random
 
-enum class Rarity(val label:String,val minutes:Int,val gold:Int,val tint:Int) {
-    COMMON("Common",15,5,0xffb3c8ca.toInt()),
-    UNCOMMON("Uncommon",12,8,0xff79e3a2.toInt()),
-    RARE("Rare",10,12,0xff7fc9ff.toInt()),
-    EPIC("Epic",8,20,0xffd3a4ff.toInt()),
-    LEGENDARY("Legendary",5,35,0xffffd580.toInt());
+enum class Rarity(val label:String,val minutes:Int,val multiplier:Float,val legacyGold:Int,val tint:Int) {
+    COMMON("Common",20,1f,5,0xffb3c8ca.toInt()),
+    UNCOMMON("Uncommon",19,1.25f,8,0xff79e3a2.toInt()),
+    RARE("Rare",18,1.5f,12,0xff7fc9ff.toInt()),
+    EPIC("Epic",17,1.9f,20,0xffd3a4ff.toInt()),
+    LEGENDARY("Legendary",16,2.5f,35,0xffffd580.toInt());
     companion object {
         fun roll(n:Int=Random.nextInt(100))=when(n){in 0..59->COMMON;in 60..84->UNCOMMON;in 85..94->RARE;in 95..98->EPIC;else->LEGENDARY}
         fun from(n:Int)=values()[n.coerceIn(0,values().lastIndex)]
@@ -29,10 +29,12 @@ object Treasury {
     const val MINUTE=60000L
     const val SLOTS=12
     fun lifetimeHours(chests:Int)=when{chests>=2->72;chests==1->48;else->24}
-    fun limit(level:Int)=120+level.coerceIn(1,50)*12
-    private val baseGold=intArrayOf(5,6,8,10,14,12,16,7,18,20,26,38,30,45,38,16)
+    // Preserve overnight accumulation even at full capacity with legendary fish.
+    // Up to two chests add 50% of the base capacity each; expiry is separate.
+    fun limit(level:Int,chests:Int=0)=(if(level>=50)30 else (10+((level.coerceIn(1,50)-1)/5)*2).coerceAtMost(30))*45*(2+chests.coerceIn(0,2))/2
+    private val baseGold=intArrayOf(4,5,6,7,10,9,11,5,12,13,17,24,20,28,24,11)
     const val MAX_DROP=315
-    fun amount(kind:Int,rarity:Rarity)= (baseGold[kind.coerceIn(0,baseGold.lastIndex)]*rarity.gold/5f).roundToInt().coerceIn(1,MAX_DROP)
+    fun amount(kind:Int,rarity:Rarity)= (baseGold[kind.coerceIn(0,baseGold.lastIndex)]*rarity.multiplier).roundToInt().coerceIn(1,MAX_DROP)
     fun amount(p:Pet)=amount(p.kind,p.rarity)
     fun period(p:Pet):Long = (p.rarity.minutes*MINUTE/Ecosystem.productionRate(p).coerceAtLeast(.20f)).toLong()
     fun hourly(kind:Int,rarity:Rarity)=amount(kind,rarity)*60f/rarity.minutes
@@ -60,7 +62,7 @@ object Treasury {
             val earliest=now-life
             if(due<=earliest)due+=((earliest-due)/period+1)*period
             while(due<=now){
-                events.add(GoldDrop(p.id,due,due+life,if(legacy)p.rarity.gold else amount(p),slot(p.id,due),p.rarity))
+                events.add(GoldDrop(p.id,due,due+life,if(legacy)p.rarity.legacyGold else amount(p),slot(p.id,due),p.rarity))
                 due+=period
             }
             p.nextGold=due;p.period=period

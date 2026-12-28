@@ -74,5 +74,5 @@ object Catalog {
     fun get(id:String)=all.firstOrNull{it.id==id}
     fun threshold(level:Int)=100+5*(level-1)
     fun capacity(level:Int)= (10+((level-1)/5)*2).coerceAtMost(30)
-    fun reward(level:Int)=if(level==50)10000 else if(level%10==0)level*50 else 70+level*20
+    fun reward(level:Int)=Economy.levelReward(level)
 }

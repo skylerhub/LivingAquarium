@@ -138,12 +138,14 @@ class GameAudio(private val context:Context) {
         val now=SystemClock.elapsedRealtime()
         val id=when(cue){
             "feed"->{if(now-lastFeed<220)return;lastFeed=now;feedId}
-            "gold","purchase","rare","level"->{if(now-lastReward<380)return;lastReward=now;rewardId}
+            "rarity0"->{if(now-lastReward<240)return;lastReward=now;tapId}
+            "rarity1"->{if(now-lastReward<240)return;lastReward=now;feedId}
+            "gold","purchase","rare","level","rarity2","rarity3","rarity4","award","care","supporter"->{if(now-lastReward<240)return;lastReward=now;rewardId}
             else->{if(now-lastTap<85)return;lastTap=now;tapId}
         }
         if(id !in loaded)return
         val v=effects/100f*(if(cue=="tap").50f else .70f)
-        val rate=when(cue){"rare"->1.18f;"level"->.94f;"purchase"->1.08f;else->1f}
+        val rate=when(cue){"rarity0"->.90f;"rarity1"->1.13f;"rarity2"->1.22f;"rarity3"->1.04f;"rarity4"->.87f;"rare"->1.18f;"level"->.94f;"purchase"->1.08f;"care"->1.28f;"supporter"->.92f;else->1f}
         val stream=pool.play(id,v,v,1,0,rate)
         if(stream!=0){streams.add(stream);if(streams.size>12)streams.removeAt(0)}
     }

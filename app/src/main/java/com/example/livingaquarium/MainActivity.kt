@@ -108,8 +108,50 @@ class MainActivity:Activity(){
         if(picture is BitmapDrawable){picture.gravity=Gravity.FILL;picture.alpha=62;return LayerDrawable(arrayOf<Drawable>(pageGradient(),picture))}
         return pageGradient()
     }
-    private fun sound(cue:String="tap"){if(::audio.isInitialized&&cue.isNotEmpty())audio.play(cue)}
-    private fun playReward(cue:String="purchase"){sound(cue)}
+    private fun sound(cue:String="tap"){
+        val reward=cue.startsWith("rarity")||cue in listOf("gold","purchase","rare","level","award","care","supporter")
+        if(::audio.isInitialized&&cue.isNotEmpty()&&(!reward||!::tank.isInitialized||game.rewardSounds))audio.play(cue)
+    }
+    private fun rewardHaptic(){
+        if(game.rewardHaptics&&::root.isInitialized)root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+    private fun playReward(cue:String="purchase"){sound(cue);rewardHaptic()}
+    private var rewardBanner:TextView?=null
+    private var coinFx:RewardEffects?=null
+    private fun celebrate(message:String,cue:String="award",tint:Int=gold,tier:Int=2){
+        playReward(cue)
+        if(!game.rewardAnimations||root.width<=0||root.height<=0){toast(message);return}
+        rewardBanner?.let{root.overlay.remove(it)}
+        val banner=text(message,14f,white,true).apply{
+            gravity=Gravity.CENTER;maxLines=3;setPadding(dp(14),dp(11),dp(14),dp(11))
+            background=bg(0xff1d4555.toInt(),18,tint);alpha=0f;translationY=-dp(8).toFloat()
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        val w=minOf(dp(360),root.width-dp(28));if(w<=0){toast(message);return}
+        banner.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+        val top=(body.top+dp(12)).coerceIn(0,(root.height-dp(88)).coerceAtLeast(0))
+        val left=(root.width-w)/2
+        root.overlay.add(banner);banner.layout(left,top,left+w,top+banner.measuredHeight)
+        rewardBanner=banner;banner.animate().alpha(1f).translationY(0f).setDuration(240L).start()
+        banner.postDelayed({
+            banner.animate().alpha(0f).setDuration(260L).withEndAction{root.overlay.remove(banner);if(rewardBanner===banner)rewardBanner=null}.start()
+        },2200L)
+        val fx=RewardEffects(this,tint,tier)
+        val h=dp(160).coerceAtMost(root.height-top)
+        if(h>0){root.overlay.add(fx);fx.layout(left,top,left+w,top+h);root.postDelayed({root.overlay.remove(fx)},1350L)}
+        root.announceForAccessibility(message)
+    }
+    private fun flyGold(x:Float,y:Float){
+        rewardHaptic();if(!game.rewardAnimations||root.width<=0)return
+        val r=IntArray(2);val a=IntArray(2);val b=IntArray(2)
+        root.getLocationOnScreen(r);tank.getLocationOnScreen(a);balance.getLocationOnScreen(b)
+        val fx=RewardEffects(this,gold,1,true,a[0]-r[0]+tank.width*x,a[1]-r[1]+tank.height*y,
+            b[0]-r[0]+balance.width*.5f,b[1]-r[1]+balance.height*.24f)
+        coinFx?.let{root.overlay.remove(it)};coinFx=fx
+        root.overlay.add(fx);fx.layout(0,0,root.width,root.height);root.postDelayed({root.overlay.remove(fx);if(coinFx===fx)coinFx=null},820L)
+        balance.animate().cancel();balance.scaleX=1.06f;balance.scaleY=1.06f
+        balance.animate().scaleX(1f).scaleY(1f).setDuration(350L).start()
+    }
     private fun text(t:String,size:Float=14f,color:Int=white,bold:Boolean=false)=TextView(this).apply{
         text=t;textSize=size;setTextColor(color);includeFontPadding=false
         if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -178,13 +220,21 @@ class MainActivity:Activity(){
         tank.modeChanged={updateMode()}
         tank.inspect={id->sound();inspectPet(id)}
         tank.sound={cue->sound(cue)}
+        tank.collectedAt={x,y->flyGold(x,y)}
         tank.gearSettings={id->gearControls(id)}
         applyAudio()
         setContentView(root);root.requestApplyInsets();show("Tank");updateMode()
         if(intent?.action==HealthAlerts.OPEN_CARE)openHealthIntent(intent) else if(!game.master){if(game.tutorialStep==-1)game.startTutorial();if(game.tutorialStep in 0..9)openGuideStep()};renderGuide();HealthAlerts.ensureScheduled(this)
     }
     private fun headerUpdate(){
-        if(lastLevel>=1&&game.level>lastLevel&&!game.master)sound("level");lastLevel=game.level
+        val previous=lastLevel;lastLevel=game.level
+        if(previous>=1&&game.level>previous&&!game.master){
+            val unlocked=Catalog.all.filter{it.level in (previous+1)..game.level&&game.allowed(it.id)}
+            val amount=((previous+1)..game.level).sumOf{Catalog.reward(it)}
+            val names=unlocked.take(3).joinToString(" · "){it.name}
+            celebrate("Level ${game.level}!  +$amount gold"+if(names.isNotEmpty())"\nUnlocked: $names" else "", "level",mint,3)
+            if(game.rewardAnimations){progress.scaleY=1.45f;progress.animate().scaleY(1f).setDuration(620L).start()}
+        }
         titleLabel.text=if(game.supporter)game.aquariumName.ifBlank{"LIVING AQUARIUM"}+"  ✦" else "LIVING AQUARIUM"
         header.text=if(game.master)"MASTER · Lv 50" else "Level ${game.level} / 50"
         balance.text=(if(game.master)"∞ gold" else "${game.coins} gold")+"\n+${game.pendingGold()} in tank"
@@ -227,7 +277,7 @@ class MainActivity:Activity(){
         if(dead>0)list.add(Notice("$dead fish passed away","Visit the aquarium memorial","Open Care",muted){show("Care")})
         val rewards=game.awardGroups().ready.size
         if(rewards>0)list.add(Notice("$rewards achievement rewards","Your achievements are ready to claim","View awards",gold){show("Awards")})
-        if(game.canDaily())list.add(Notice("Daily gift available","+100 gold and 20 food","Claim gift",gold){toast(game.daily());headerUpdate();if(page=="Care")show("Care",true)})
+        if(game.canDaily())list.add(Notice("Daily gift available","+${Economy.DAILY_GOLD} gold and ${Economy.DAILY_FOOD} food","Claim gift",gold){claimDailyGift()})
         val unlocked=game.unseenUnlocks()
         if(unlocked.isNotEmpty())list.add(Notice("${unlocked.size} new unlocks",unlocked.take(4).joinToString(" · "){it.name},"Visit shop",gold){shopCategory=unlocked.first().group;show("Shop")})
         return list
@@ -344,7 +394,7 @@ class MainActivity:Activity(){
         addFlex(row,action("Skip"){game.skipTutorial();renderGuide();toast("Tutorial skipped. Replay in Settings.")},2)
         addFlex(row,action(if(step==9)"Finish" else "Next",true){
             val reward=game.nextTutorial()
-            if(reward!=null){toast(reward);renderGuide();headerUpdate()}else openGuideStep()
+            if(reward!=null){renderGuide();headerUpdate();if(reward.contains("+100 gold"))celebrate(reward,"award",mint,2)else toast(reward)}else openGuideStep()
         },2)
         tutorialBox.addView(row)
     }
@@ -408,7 +458,13 @@ class MainActivity:Activity(){
                     val locked=game.level<item.level
                     card.addView(text(if(item.group=="Gear"&&item.id in game.gear)"Owned" else "${item.price} gold",13f,gold,true))
                     card.addView(gap(6))
-                    card.addView(action(if(locked)"Unlock Lv ${item.level}" else if(item.group=="Gear"&&item.id in game.gear)"Owned" else "Buy",!locked,!locked&&game.coins>=item.price&&!(item.group=="Gear"&&item.id in game.gear)){val before=game.pets.size;val result=game.buy(item,tank.tankAspect(),tank.wallpaperAspect());show("Shop",true);if(item.group=="Fish"&&game.pets.size>before)reveal(game.pets.last())else {if(result.endsWith("added")||result.contains("purchased"))playReward();toast(result)}})
+                    val ready=if(item.group=="Fish")game.fishPurchaseBlock(item)==null else !locked&&(game.master||game.coins>=item.price)&&!(item.group=="Gear"&&item.id in game.gear)
+                    card.addView(action(if(locked)"Unlock Lv ${item.level}" else if(item.group=="Gear"&&item.id in game.gear)"Owned" else "Buy",!locked,ready){
+                        if(item.group=="Fish")purchaseAndReveal(item) else {
+                            val result=game.buy(item,tank.tankAspect(),tank.wallpaperAspect());show("Shop",true)
+                            if(result.endsWith("added")||result.contains("purchased"))celebrate(result,"purchase",mint,1) else toast(result)
+                        }
+                    })
                 }else when(item.group){
                     "Decor"->{
                         card.addView(text("Stored ${game.count(item.id)} · Tank ${game.active(item.id)}",12f,gold,true));card.addView(gap(6))
@@ -437,7 +493,7 @@ class MainActivity:Activity(){
         p.addView(action(if(game.supporter)"✦ Supporter Pack · Active" else "✦ Supporter Pack & optional gifts",true){show("Supporter")});p.addView(gap(10))
         tabs(p,shopCategory){shopCategory=it;show("Shop")}
         if(shopCategory=="Backgrounds"){backgroundCards(p,false);return}
-        if(shopCategory=="Fish"){p.addView(text("Every fish purchase: 60% Common · 25% Uncommon · 10% Rare · 4% Epic · 1% Legendary",12f,muted));p.addView(gap(12))}
+        if(shopCategory=="Fish"){p.addView(text("Each purchase rolls independently using earned gold: 60% Common · 25% Uncommon · 10% Rare · 4% Epic · 1% Legendary",12f,muted));p.addView(gap(12))}
         cards(p,Catalog.all.filter{it.group==shopCategory&&game.allowed(it.id)&&!(it.id in Catalog.supporterDecor)}.sortedBy{it.level},false)
     }
     private fun supporterPage(p:LinearLayout){
@@ -450,7 +506,7 @@ class MainActivity:Activity(){
         hero.addView(gap(8))
         if(game.master){
             hero.addView(action(if(game.supporter)"Test pack active" else "Simulate one-time purchase",true,!game.supporter){
-                AlertDialog.Builder(this).setTitle("Test purchase only").setMessage("No payment, no Play transaction. Unlock premium items in this private Master save?").setNegativeButton("Cancel",null).setPositiveButton("Simulate"){_,_->toast(game.testSupporterPurchase());tank.sync();show("Supporter",true)}.show()
+                AlertDialog.Builder(this).setTitle("Test purchase only").setMessage("No payment, no Play transaction. Unlock premium items in this private Master save?").setNegativeButton("Cancel",null).setPositiveButton("Simulate"){_,_->val result=game.testSupporterPurchase();tank.sync();show("Supporter",true);if(game.supporter)celebrate(result,"supporter",gold,4)else toast(result)}.show()
             })
             hero.addView(gap(5))
             hero.addView(action("Restore simulated purchase",false,!game.supporter&&game.hasTestReceipt){toast(game.testSupporterPurchase(true));tank.sync();show("Supporter",true)})
@@ -490,7 +546,7 @@ class MainActivity:Activity(){
         if(game.supporter)p.addView(action("Open owned decorations",true){invCategory="Decor";show("Items")})
         p.addView(gap(12));val extras=vertical(12).apply{background=bg(panel,20)}
         extras.addView(text("Also included",17f,white,true));extras.addView(gap(6))
-        extras.addView(text("• One-time 500 gold welcome gift\n• Supporter badge and custom aquarium name\n• Aqua, amethyst and amber lighting palettes\n• Gentle water ambience",13f,white))
+        extras.addView(text("• One-time ${Economy.SUPPORTER_TEST_GOLD} gold welcome gift\n• Supporter badge and custom aquarium name\n• Aqua, amethyst and amber lighting palettes\n• Gentle water ambience",13f,white))
         if(game.supporter){extras.addView(gap(8));extras.addView(action("Customize in Settings"){settingsReturn="Supporter";show("Settings")})}
         p.addView(extras);p.addView(gap(15))
         p.addView(text("Free for everyone",18f,mint,true));p.addView(text("Relaxation mode, all existing species, levels, backgrounds, achievements and wallpaper remain free. No forced ads or pay-to-win boosts.",13f,muted))
@@ -502,9 +558,9 @@ class MainActivity:Activity(){
         if(game.master){
             rewards.addView(text("TEST ONLY · ${game.rewardRemaining()}/3 available today",14f,gold,true));rewards.addView(gap(6))
             rewards.addView(text("Test credit receipt: +${game.testGiftGold} gold · +${game.testGiftFood} basic · +${game.testGiftPremium} premium food",12f,muted));rewards.addView(gap(6))
-            for((i,label) in listOf("150 gold","20 premium food","100 gold + 20 basic food").withIndex()){
+            for((i,label) in listOf("${Economy.AD_TEST_GOLD} gold","${Economy.AD_TEST_FOOD} premium food","${Economy.AD_TEST_COMBO_GOLD} gold + ${Economy.AD_TEST_FOOD} basic food").withIndex()){
                 rewards.addView(action("Test reward · $label",false,game.rewardRemaining()>0){
-                    AlertDialog.Builder(this).setTitle("Simulated rewarded ad").setMessage("This is a test; no real ad is displayed. Only a completed ad grants the chosen reward.").setNegativeButton("Skip"){_,_->toast(game.testReward(i,false))}.setPositiveButton("Complete test ad"){_,_->toast(game.testReward(i,true));show("Supporter",true)}.show()
+                    AlertDialog.Builder(this).setTitle("Simulated rewarded ad").setMessage("This is a test; no real ad is displayed. Only a completed ad grants the chosen reward.").setNegativeButton("Skip"){_,_->toast(game.testReward(i,false))}.setPositiveButton("Complete test ad"){_,_->val result=game.testReward(i,true);show("Supporter",true);if(result.startsWith("Test reward:"))celebrate(result,"award")else toast(result)}.show()
                 });rewards.addView(gap(5))
             }
         }else rewards.addView(text("Not active in this test build. No ads will be shown.",13f,mint,true))
@@ -545,8 +601,8 @@ class MainActivity:Activity(){
     private fun applyBackground(item:Item){
         val wasOwned=item.id in game.ownedBackgrounds
         val result=if(wasOwned)game.equipBackground(item.id) else game.buy(item,tank.tankAspect(),tank.wallpaperAspect())
-        if(!wasOwned&&item.id in game.ownedBackgrounds)playReward()
-        toast(result);tank.sync();show(page,true)
+        tank.sync();show(page,true)
+        if(!wasOwned&&item.id in game.ownedBackgrounds)celebrate(result,"purchase",mint,1) else toast(result)
     }
     private fun previewBackground(item:Item){
         val owned=item.id in game.ownedBackgrounds;val equipped=game.backgroundId==item.id
@@ -587,6 +643,9 @@ class MainActivity:Activity(){
                 card.addView(text("${Ecosystem.healthStatus(pet)} · ${pet.health.toInt()}%",11f,if(pet.illness!=null||pet.health<60f)0xffffa08f.toInt() else mint,true))
                 card.addView(gap(5));card.addView(action("Inspect"){inspectPet(pet.id)});card.addView(gap(5))
                 card.addView(action(if(pet.active)"Store" else "Add to tank",!pet.active){toast(if(pet.active)game.storeFish(pet.id) else game.deployFish(pet.id));tank.sync();show("Items",true)})
+                if(game.canSellFish(pet.id)){
+                    card.addView(gap(5));card.addView(action("Sell · ${Economy.resale(item.price)} gold"){confirmSell(pet.id)})
+                }
                 row.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),0,dp(3),dp(12))})
             }
             if(pair.size==1)row.addView(View(this),LinearLayout.LayoutParams(0,1,1f));p.addView(row)
@@ -611,11 +670,11 @@ class MainActivity:Activity(){
             }
             group.addView(row)
             val award=game.awards().firstOrNull{it.id=="variant_$k"}
-            if(award!=null&&award.progress>=award.target){group.addView(gap(7));group.addView(action(if(award.id in game.claimed)"Reward claimed" else "Claim ${award.reward} gold",true,award.id !in game.claimed){playReward();toast(game.claim(award));show("Book",true)})}
+            if(award!=null&&award.progress>=award.target){group.addView(gap(7));group.addView(action(if(award.id in game.claimed)"Reward claimed" else "Claim ${award.reward} gold",true,award.id !in game.claimed){val result=game.claimAward(award.id);show("Book",true);if(result.count>0)celebrate(result.message(),"award")else toast(result.message())})}
             p.addView(group);p.addView(gap(9))
         }
         val finalAward=game.awards().first{it.id=="variantmaster"}
-        if(finalAward.progress>=finalAward.target)p.addView(action(if(finalAward.id in game.claimed)"All variants reward claimed" else "Claim 10,000 gold",true,finalAward.id !in game.claimed){playReward();toast(game.claim(finalAward));show("Book",true)})
+        if(finalAward.progress>=finalAward.target)p.addView(action(if(finalAward.id in game.claimed)"All variants reward claimed" else "Claim ${finalAward.reward} gold",true,finalAward.id !in game.claimed){val result=game.claimAward(finalAward.id);show("Book",true);if(result.count>0)celebrate(result.message(),"award")else toast(result.message())})
     }
     private fun bookPreview(kind:Int,rarity:Rarity){
         val known=game.hasVariant(kind,rarity);val item=Catalog.fish[kind];val content=vertical(12)
@@ -623,15 +682,84 @@ class MainActivity:Activity(){
         content.addView(gap(8));content.addView(text(if(known)"Discovered · ${Treasury.amount(kind,rarity)} gold per drop" else "Not yet discovered · Purchase this species to roll a rarity.",14f,if(known)rarity.tint else muted,true))
         AlertDialog.Builder(this).setTitle("${rarity.label} ${item.name}").setView(content).setPositiveButton("Close",null).show()
     }
-    private fun reveal(pet:Pet){
-        playReward(if(pet.rarity.ordinal>=2)"rare" else "purchase")
-        val item=Catalog.fish[pet.kind];val content=vertical(16)
-        val picture=Picture(item.id,pet.rarity,animated=true).apply{background=bg(panel,14,pet.rarity.tint);clipToOutline=true;alpha=.35f;scaleX=.72f;scaleY=.72f}
-        content.addView(picture,LinearLayout.LayoutParams(-1,dp(190)))
-        content.addView(gap(12));content.addView(text("${pet.rarity.label}  ·  #${pet.id}",21f,pet.rarity.tint,true).apply{gravity=Gravity.CENTER})
-        content.addView(gap(7));content.addView(text("${item.name} is now in your inventory. Produces ${Treasury.amount(pet)} gold per drop.",14f,white).apply{gravity=Gravity.CENTER})
-        AlertDialog.Builder(this).setTitle(when(pet.rarity){Rarity.LEGENDARY->"LEGENDARY DISCOVERY!";Rarity.EPIC->"Epic discovery!";else->"New creature discovered!"}).setView(content).setPositiveButton("View inventory"){_,_->invCategory="Fish";filterMode=0;show("Items")}.setNegativeButton("Keep shopping",null).show()
-        picture.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(if(pet.rarity.ordinal>=3)950L else 460L).start()
+    private fun purchaseAndReveal(item:Item,old:AlertDialog?=null):Boolean{
+        val known=game.discovered.toSet()
+        val pet=game.purchaseFish(item)
+        if(pet==null){toast(game.fishPurchaseBlock(item) ?: "Purchase unavailable");headerUpdate();return false}
+        // The transaction already saved the fish as stored. Closing the reveal,
+        // buying again or even losing focus never discards a purchased fish.
+        if(old!=null){old.setOnDismissListener(null);old.dismiss()}
+        headerUpdate()
+        reveal(pet,game.variantKey(pet.kind,pet.rarity) !in known)
+        return true
+    }
+    private fun reveal(pet:Pet,newVariant:Boolean){
+        val item=Catalog.fish[pet.kind]
+        val animate=game.rewardAnimations&&!game.skipPurchaseAnimation
+        playReward("rarity${pet.rarity.ordinal}")
+        val content=vertical(16).apply{background=bg(panel,24,pet.rarity.tint)}
+        content.addView(text(if(newVariant)"NEW COLLECTION DISCOVERY" else "FISH ACQUIRED",13f,mint,true).apply{gravity=Gravity.CENTER})
+        content.addView(gap(9))
+        val preview=FrameLayout(this).apply{
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(mix(panel,pet.rarity.tint,.24f),navy)).apply{cornerRadius=dp(16).toFloat()}
+            clipToOutline=true
+        }
+        val picture=Picture(item.id,pet.rarity,animated=animate).apply{contentDescription="${pet.rarity.label} ${item.name}"}
+        preview.addView(picture,FrameLayout.LayoutParams(-1,-1))
+        if(animate)preview.addView(RewardEffects(this,pet.rarity.tint,pet.rarity.ordinal),FrameLayout.LayoutParams(-1,-1))
+        content.addView(preview,LinearLayout.LayoutParams(-1,dp(174)))
+        content.addView(gap(9))
+        content.addView(text(item.name,22f,white,true).apply{gravity=Gravity.CENTER})
+        content.addView(gap(4))
+        content.addView(text("${pet.rarity.label.uppercase()}  ·  #${pet.id}",18f,pet.rarity.tint,true).apply{gravity=Gravity.CENTER})
+        content.addView(gap(5))
+        content.addView(text(if(newVariant)"New variant added to your collection book" else "Safely stored in your fish inventory",12f,muted).apply{gravity=Gravity.CENTER})
+        content.addView(gap(5))
+        content.addView(text("${Treasury.amount(pet)} gold per drop  ·  ~${kotlin.math.round(Treasury.hourly(pet.kind,pet.rarity)).toInt()} gold/hour when healthy",12f,gold,true).apply{gravity=Gravity.CENTER})
+        content.addView(gap(10))
+        content.addView(text(if(game.master)"Master test · unlimited gold" else "Available gold: ${game.coins}",15f,gold,true).apply{gravity=Gravity.CENTER})
+        content.addView(gap(6))
+        val block=game.fishPurchaseBlock(item)
+        val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(content)}
+        val dialog=AlertDialog.Builder(this).setView(scroll).create()
+        var busy=false
+        content.addView(action("Buy Again · ${item.price} gold",true,block==null,cue=""){
+            if(!busy){busy=true;if(!purchaseAndReveal(item,dialog))busy=false}
+        })
+        if(block!=null)content.addView(text(block,12f,muted).apply{gravity=Gravity.CENTER})
+        content.addView(gap(5))
+        val hasRoom=game.activePets().size<game.capacity()
+        content.addView(action(if(hasRoom)"Add to Tank" else "Tank full · stored safely",false,hasRoom){
+            if(!busy){busy=true;val result=game.deployFish(pet.id);toast(result);dialog.setOnDismissListener(null);dialog.dismiss();tank.sync();show("Tank")}
+        })
+        content.addView(gap(5))
+        content.addView(action("Store in Inventory"){dialog.dismiss()})
+        val skip=CheckBox(this).apply{
+            text="Skip animation on repeat purchases";setTextColor(muted);textSize=12f;isChecked=game.skipPurchaseAnimation;isSoundEffectsEnabled=false
+            buttonTintList=ColorStateList.valueOf(mint)
+            setOnCheckedChangeListener{_,checked->game.skipPurchaseAnimation=checked;game.save()}
+        }
+        content.addView(skip)
+        content.addView(action("Back to Shop"){dialog.dismiss()})
+        dialog.setOnDismissListener{if(!isFinishing)show("Shop",true)}
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(minOf(dp(382),resources.displayMetrics.widthPixels-dp(24)),-2)
+        if(animate){picture.alpha=.25f;picture.translationX=-dp(38).toFloat();picture.scaleX=.88f;picture.scaleY=.88f
+            picture.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f).setDuration(if(pet.rarity.ordinal>=3)850L else 520L).start()}
+    }
+    private fun confirmSell(id:Long){
+        val pet=game.pet(id) ?: return
+        if(!game.canSellFish(id)){toast("Only stored duplicates can be sold");return}
+        val refund=Economy.resale(Catalog.fish[pet.kind].price)
+        AlertDialog.Builder(this).setTitle("Sell stored duplicate?")
+            .setMessage("${pet.rarity.label} ${game.petName(pet)} #$id will leave your inventory. Receive $refund gold (30% of shop price). Another fish of this exact variant stays in your collection.")
+            .setNegativeButton("Keep fish",null)
+            .setPositiveButton("Sell for $refund"){_,_->val result=game.sellFish(id);show("Items",true);if(result.startsWith("Duplicate sold"))celebrate(result,"gold",gold,1)else toast(result)}.show()
+    }
+    private fun claimDailyGift(){
+        val result=game.daily();if(page=="Care")show("Care",true)else headerUpdate()
+        if(result.startsWith("Daily gift:"))celebrate(result,"award",gold,1)else toast(result)
     }
     private fun inspectPet(id:Long){
         game.advance();val pet=game.pet(id) ?: return;val item=Catalog.fish[pet.kind]
@@ -688,7 +816,7 @@ class MainActivity:Activity(){
                 if(!dialog.isShowing||isFinishing)return
                 game.advance();game.save();headerUpdate()
                 val latest=game.pet(id) ?: return
-                if(latest.treatmentHours<=0f){dialog.dismiss();if(page=="Care")show("Care",true);inspectPet(id);return}
+                if(latest.treatmentHours<=0f){dialog.dismiss();if(page=="Care")show("Care",true);celebrate("♥ ${game.petName(latest)} recovered","care",mint,1);return}
                 label.text="Treatment: ${Ecosystem.remaining(latest)} remaining";label.postDelayed(this,1000L)
             }}
             label.postDelayed(tick,1000L)
@@ -741,7 +869,7 @@ class MainActivity:Activity(){
                 clinic.postDelayed(object:Runnable{override fun run(){
                     if(!clinic.isAttachedToWindow||page!="Care"||isFinishing)return
                     game.advance();game.save();headerUpdate()
-                    if(game.sickPets().count{it.treatmentHours>0f}!=initial){show("Care",true);return}
+                    if(game.sickPets().count{it.treatmentHours>0f}!=initial){val remaining=game.sickPets().count{it.treatmentHours>0f};show("Care",true);if(remaining<initial)celebrate("♥ Fish recovery complete","care",mint,1);return}
                     for((id,label) in timers)game.pet(id)?.let{label.text="Recovery · ${Ecosystem.remaining(it)}"}
                     clinic.postDelayed(this,1000L)
                 }},1000L)
@@ -763,17 +891,18 @@ class MainActivity:Activity(){
         }
         val treasury=vertical(14).apply{background=bg(panel)};treasury.addView(text("Treasure on the floor",17f,gold,true));treasury.addView(gap(6))
         treasury.addView(text("${game.pendingGold()} gold · ${game.drops.size}/${game.goldLimit()} drops · ${game.goldHours()}h lifetime for new drops",13f,white));treasury.addView(gap(5));treasury.addView(text("Tap gold piles in the tank to collect. Stored fish do not produce gold.",12f,muted));p.addView(treasury);p.addView(gap(10))
-        p.addView(action("Clean tank",true){toast(game.clean());show("Care",true)});p.addView(gap(10));p.addView(action("Claim daily gift"){toast(game.daily());show("Care",true)});p.addView(gap(10))
+        p.addView(action("Clean tank",true){toast(game.clean());show("Care",true)});p.addView(gap(10));p.addView(action("Claim daily gift",false,game.canDaily()){claimDailyGift()});p.addView(gap(10))
         if(game.feeds+game.premium==0&&game.coins<30){p.addView(action("Emergency food supply"){toast(game.rescueFood());show("Care",true)});p.addView(gap(10))}
         val section=vertical(14).apply{background=bg(panel)};section.addView(text("Equipment",16f,white,true));section.addView(gap(8));for(id in listOf("filter","pump","lamp","auto","collector"))section.addView(text("${Catalog.get(id)?.name}  ·  ${if(id in game.gear)"Installed" else "Not installed"}",13f,muted));p.addView(section)
     }
     private fun awardClaim(id:String?=null){
         val result=if(id==null)game.claimAllAwards() else game.claimAward(id)
-        if(result.count>0){playReward();awardCelebration=if(game.master)"${result.count} test rewards claimed · ${result.reward} gold (Master)" else result.message();completedAwardsExpanded=false}
+        if(result.count>0){awardCelebration=if(game.master)"${result.count} test rewards claimed · ${result.reward} gold (Master)" else result.message();completedAwardsExpanded=false}
         else toast(result.message())
         // Re-sort and return to the top after claiming. No old scroll position
         // can hide newly available rewards.
         show("Awards")
+        if(result.count>0)celebrate("🏆 "+(awardCelebration ?: result.message()),"award",gold,3)
     }
     private fun awards(p:LinearLayout){
         val groups=game.awardGroups()
@@ -852,6 +981,12 @@ class MainActivity:Activity(){
         summary.addView(gap(6));summary.addView(text("${game.activePets().size}/${game.capacity()} fish in tank",13f,mint,true));p.addView(summary);p.addView(gap(12))
         fun button(label:String,primary:Boolean=false,run:()->Unit){p.addView(action(label,primary,run=run));p.addView(gap(8))}
         button("Test Supporter Pack & rewards",true){show("Supporter")}
+        p.addView(text("Economy & feedback",17f,white,true));p.addView(gap(6))
+        p.addView(text("Current tank estimate: ${Economy.currentHourly(game.activePets()).toInt()} gold/hour · ${game.drops.size}/${game.goldLimit()} stored drops",13f,gold,true));p.addView(gap(6))
+        button("Forecast income & feeding cost",true){economyForecast()}
+        button("Preview reward animation & sound"){AlertDialog.Builder(this).setTitle("Reward preview (no credit)").setItems(arrayOf("Level up","Achievement reward","Daily gift","Fish recovery","Gold collection")){_,n->
+            when(n){0->celebrate("Level up!  +200 gold (preview)","level",mint,3);1->celebrate("🏆 Achievement reward (preview)","award",gold,3);2->celebrate("Daily gift (preview)","award",gold,1);3->celebrate("♥ Fish recovered (preview)","care",mint,1);else->celebrate("Gold collected (preview)","gold",gold,1)}
+        }.show()}
         p.addView(text("Fish testing",17f,white,true));p.addView(gap(7))
         button("Choose exact fish & rarity",true){masterFishPicker(false)}
         button("Compare all 5 rarities of one species",true){masterFishPicker(true)}
@@ -887,9 +1022,32 @@ class MainActivity:Activity(){
         button("Test illness on first fish"){val illnesses=Illness.values();AlertDialog.Builder(this).setTitle("Choose game illness").setItems(illnesses.map{it.label}.toTypedArray()){_,i->toast(game.masterIllness(illnesses[i]));tank.sync();show("Tank")}.show()}
         button("Test fish death"){AlertDialog.Builder(this).setTitle("Test mortality?").setMessage("Only the first fish in your private Master aquarium will die.").setNegativeButton("Cancel",null).setPositiveButton("Test"){_,_->toast(game.masterDeath());tank.sync();show("Tank")}.show()}
         button("Send test health notification"){if(HealthAlerts.ready(this)){toast(if(HealthAlerts.test(this))"Test notification sent" else "Notifications unavailable")}else toast("Enable health alerts in Settings first")}
-        button("Simulate elapsed time"){val hours=intArrayOf(1,6,24,48,72);AlertDialog.Builder(this).setTitle("Advance test time").setItems(hours.map{"$it hours"}.toTypedArray()){_,i->toast(game.masterAdvance(hours[i]));tank.resetFromSave();show("Tank")}.show()}
+        button("Simulate elapsed time"){val hours=intArrayOf(1,8,24,48,72);AlertDialog.Builder(this).setTitle("Advance test time").setItems(hours.map{"$it hours"}.toTypedArray()){_,i->toast(game.masterAdvance(hours[i]));tank.resetFromSave();show("Tank")}.show()}
         button("Reset test aquarium"){AlertDialog.Builder(this).setTitle("Reset Master Mode only?").setMessage("Your normal save will not be changed.").setNegativeButton("Cancel",null).setPositiveButton("Reset"){_,_->game.resetMaster();applyAudio();tank.resetFromSave();show("Master");toast("Test aquarium reset")}.show()}
         button("Return to normal aquarium",true){switchToMaster(false)}
+    }
+    private fun economyForecast(){
+        if(!game.master)return
+        val content=vertical(12)
+        val labels=arrayOf("Current tank","Level 1 · 3 Neon Tetras","Level 10 · 6 mixed fish","Level 25 · 12 mixed fish","Level 40 · 20 mixed fish","Level 50 · ${Catalog.capacity(50)} mixed fish")
+        val spinner=Spinner(this)
+        spinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,labels)
+        content.addView(spinner);content.addView(gap(8))
+        val estimate=text("",14f,white);content.addView(estimate)
+        fun refresh(){
+            val choice=spinner.selectedItemPosition.coerceIn(0,5)
+            val tankCount=intArrayOf(game.activePets().size,3,6,12,20,Catalog.capacity(50))[choice]
+            val kinds=when(choice){1->listOf(0);2->listOf(0,1,2,3,4);3->listOf(0,2,4,6,8,9,10);4->listOf(1,3,6,8,10,11,12);else->listOf(2,4,6,9,10,11,12,13)}
+            val hourly=if(choice==0)Economy.currentHourly(game.activePets()) else (0 until tankCount).sumOf{Treasury.hourly(kinds[it%kinds.size],Rarity.COMMON).toDouble()}
+            val rows=listOf(1,8,24,72).joinToString("\n\n"){h->val e=Economy.estimate(hourly,tankCount,h);"${e.hours}h: ~${e.gold} gold · ${e.servings} basic servings (~${e.foodCost} gold)"}
+            estimate.text="Approx. ${hourly.toInt()} gold/hour\n$rows\n\nForecast only. Presets assume healthy Common fish, efficient feeding and regular collection; excludes illness, medicine, waste, expiration and storage caps. No gold credited."
+        }
+        spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){refresh()}
+            override fun onNothingSelected(parent:AdapterView<*>?){}
+        }
+        refresh()
+        AlertDialog.Builder(this).setTitle("Economy forecast").setView(content).setPositiveButton("Close",null).show()
     }
     private fun masterFishPicker(compare:Boolean){
         if(!BuildConfig.DEBUG||!game.master)return
@@ -935,7 +1093,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Polished Oyster Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Economy & Rewards Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
@@ -972,12 +1130,16 @@ class MainActivity:Activity(){
         val audioBox=section("Audio")
         volume(audioBox,"Background music",game.musicVolume){game.musicVolume=it}
         volume(audioBox,"Sound effects",game.effectsVolume){game.effectsVolume=it}
+        option(audioBox,"Reward sounds","Chimes for discoveries and rewards",game.rewardSounds){game.rewardSounds=it}
+        option(audioBox,"Reward vibration","Subtle haptic feedback (uses device setting)",game.rewardHaptics){game.rewardHaptics=it}
         audioBox.addView(text("Music and effects play only inside the game. The live wallpaper is always silent.",12f,muted))
         if(game.supporter){
             audioBox.addView(gap(8));audioBox.addView(text("Ambient sound",15f,white,true));audioBox.addView(gap(5))
             choices(audioBox,listOf("Calming music" to 0,"Gentle water" to 1),game.ambientMode){game.ambientMode=it;applyAudio()}
         }
         val display=section("Display & motion")
+        option(display,"Reward animations","Soft particles, coin flights and reward celebrations",game.rewardAnimations){game.rewardAnimations=it}
+        option(display,"Skip fish reveal animation","Show purchased fish immediately",game.skipPurchaseAnimation){game.skipPurchaseAnimation=it}
         if(game.supporter){
             display.addView(text("Lighting color",15f,white,true));display.addView(gap(5))
             choices(display,listOf("Natural" to 0,"Aqua" to 1),game.lightingPalette){game.lightingPalette=it}

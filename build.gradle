@@ -57,10 +57,13 @@ if (!mainSource.isFile() || !stateSource.isFile() || !appGradle.isFile() ||
         !file('app/src/main/res/drawable-nodpi/decor_premium_oyster_closed.png').isFile() ||
         !file('app/src/main/res/drawable-nodpi/decor_premium_oyster_atlas.png').isFile() ||
         !file('app/src/main/java/com/example/livingaquarium/OysterSprites.kt').isFile() ||
+        !file('app/src/main/java/com/example/livingaquarium/Economy.kt').isFile() ||
+        !file('app/src/main/java/com/example/livingaquarium/RewardEffects.kt').isFile() ||
+        !mainSource.getText('UTF-8').contains('purchaseAndReveal(') ||
         !appGradle.getText('UTF-8').contains('buildFeatures { buildConfig true }')) {
-    throw new GradleException('Living Aquarium v2.3.2 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
+    throw new GradleException('Living Aquarium v2.3.3 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
 }
 def buildCode = appGradle.getText('UTF-8') =~ /versionCode\s+(\d+)/
-if (!buildCode.find() || buildCode.group(1).toInteger() < 20) {
-    throw new GradleException('Old application module: upload app/build.gradle from the 2.3.2 project (versionCode 20 or later).')
+if (!buildCode.find() || buildCode.group(1).toInteger() < 21) {
+    throw new GradleException('Old application module: upload app/build.gradle from the 2.3.3 project (versionCode 21 or later).')
 }

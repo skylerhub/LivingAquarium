@@ -84,13 +84,13 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         val first=!starterGranted
         if(first){
             starterGranted=true
-            testGiftGold+=500
-            coins=(coins+500).coerceAtMost(100000000)
+            testGiftGold+=Economy.SUPPORTER_TEST_GOLD
+            coins=(coins+Economy.SUPPORTER_TEST_GOLD).coerceAtMost(100000000)
             ownedBackgrounds.addAll(Catalog.supporterBackgrounds)
             for(id in Catalog.supporterDecor)inventory[id]=max(1,count(id))
         }
         save()
-        return if(first)"Test pack unlocked · 500 gold bonus recorded" else "Test purchase restored · no duplicate bonus"
+        return if(first)"Test pack unlocked · ${Economy.SUPPORTER_TEST_GOLD} gold bonus recorded" else "Test purchase restored · no duplicate bonus"
     }
     fun testForgetAccess():String{
         if(!master||readOnly||!testReceipt)return "No test receipt"
@@ -111,12 +111,16 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         if(rewardedCount>=3)return "Daily reward limit reached"
         rewardedCount++
         val reward=when(kind){
-            0->{testGiftGold+=150;coins=(coins+150).coerceAtMost(100000000);"150 gold"}
-            1->{testGiftPremium+=20;premium=(premium+20).coerceAtMost(1000000);"20 premium food"}
-            else->{testGiftGold+=100;testGiftFood+=20;coins=(coins+100).coerceAtMost(100000000);feeds=(feeds+20).coerceAtMost(1000000);"100 gold + 20 food"}
+            0->{testGiftGold+=Economy.AD_TEST_GOLD;coins=(coins+Economy.AD_TEST_GOLD).coerceAtMost(100000000);"${Economy.AD_TEST_GOLD} gold"}
+            1->{testGiftPremium+=Economy.AD_TEST_FOOD;premium=(premium+Economy.AD_TEST_FOOD).coerceAtMost(1000000);"${Economy.AD_TEST_FOOD} premium food"}
+            else->{testGiftGold+=Economy.AD_TEST_COMBO_GOLD;testGiftFood+=Economy.AD_TEST_FOOD;coins=(coins+Economy.AD_TEST_COMBO_GOLD).coerceAtMost(100000000);feeds=(feeds+Economy.AD_TEST_FOOD).coerceAtMost(1000000);"${Economy.AD_TEST_COMBO_GOLD} gold + ${Economy.AD_TEST_FOOD} food"}
         }
         save();return "Test reward: +$reward · ${3-rewardedCount} left today"
     }
+    var rewardAnimations=true
+    var rewardSounds=true
+    var rewardHaptics=false
+    var skipPurchaseAnimation=false
     var musicVolume=40
     var effectsVolume=70
     fun variantKey(kind:Int,rarity:Rarity)="$kind:${rarity.ordinal}"
@@ -196,7 +200,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun storedPets(kind:Int?=null)=pets.filter{!it.dead&&!it.active&&(kind==null||it.kind==kind)}
     fun pet(id:Long)=pets.firstOrNull{it.id==id}
     fun goldHours()=Treasury.lifetimeHours(placements.count{it.id=="chest"})
-    fun goldLimit()=Treasury.limit(level)
+    fun goldLimit()=Treasury.limit(level,placements.count{it.id=="chest"})
     fun pendingGold()=drops.sumOf{it.amount}
     fun slotGold(slot:Int)=drops.filter{it.slot==slot}.sumOf{it.amount}
     private fun safeFloat(d:Double,default:Float)=d.toFloat().let{if(it.isFinite())it.coerceIn(0f,100f) else default}
@@ -229,13 +233,14 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",27).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",28).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn).put("pumpOn",pumpOn).put("lastSeenUnlockLevel",lastSeenUnlockLevel)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
             .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
             .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
             .put("hiddenWallpaperGear",JSONArray(hiddenWallpaperGear.toList())).put("musicVolume",musicVolume).put("effectsVolume",effectsVolume)
+            .put("rewardAnimations",rewardAnimations).put("rewardSounds",rewardSounds).put("rewardHaptics",rewardHaptics).put("skipPurchaseAnimation",skipPurchaseAnimation)
             .put("masterSupporter",masterSupporter&&master).put("testReceipt",testReceipt&&master).put("starterGranted",starterGranted&&master)
             .put("aquariumName",aquariumName).put("lightingPalette",lightingPalette).put("ambientMode",ambientMode).put("premiumLanternOn",premiumLanternOn)
             .put("rewardedDay",rewardedDay).put("rewardedCount",rewardedCount)
@@ -264,6 +269,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         premiumLanternOn=o.optBoolean("premiumLanternOn",true)
         rewardedDay=if(master)o.optString("rewardedDay") else "";rewardedCount=if(master)o.optInt("rewardedCount").coerceIn(0,3) else 0
         testGiftGold=if(master)o.optInt("testGiftGold").coerceIn(0,100000000) else 0;testGiftFood=if(master)o.optInt("testGiftFood").coerceIn(0,1000000) else 0;testGiftPremium=if(master)o.optInt("testGiftPremium").coerceIn(0,1000000) else 0
+        rewardAnimations=o.optBoolean("rewardAnimations",true);rewardSounds=o.optBoolean("rewardSounds",true);rewardHaptics=o.optBoolean("rewardHaptics",false);skipPurchaseAnimation=o.optBoolean("skipPurchaseAnimation",false)
         musicVolume=o.optInt("musicVolume",40).coerceIn(0,100);effectsVolume=o.optInt("effectsVolume",70).coerceIn(0,100)
         strings(o,"hiddenWallpaperGear",hiddenWallpaperGear);hiddenWallpaperGear.retainAll(Catalog.other.filter{it.group=="Gear"}.map{it.id}.toSet())
         strings(o,"discovered",discovered);discovered.retainAll(Catalog.fish.indices.flatMap{k->Rarity.values().map{variantKey(k,it)}}.toSet())
@@ -290,7 +296,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
             }
             nextId=max(nextId,o.optLong("nextId",nextId).coerceIn(1L,1000000001L))
             val g=o.optJSONArray("drops") ?: JSONArray();val keys=mutableSetOf<String>()
-            for(i in 0 until min(g.length(),Treasury.limit(50))){
+            for(i in 0 until min(g.length(),Treasury.limit(50,2))){
                 val j=g.optJSONObject(i) ?: continue
                 val made=j.optLong("made");val expires=j.optLong("expires")
                 val d=GoldDrop(j.optLong("fish"),made,expires,j.optInt("amount").coerceIn(1,Treasury.MAX_DROP),j.optInt("slot").coerceIn(0,Treasury.SLOTS-1),Rarity.from(j.optInt("rarity")))
@@ -321,6 +327,9 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
             simulatedAt=now
             for(p in activePets())Treasury.refreshRate(p,now)
         }
+        // Preserve banked gold and already-materialized drops. Rescale the next
+        // future wait against the saved simulation clock, before new-rate catch-up.
+        if(o.optInt("schema",0) in 22..27)for(p in activePets())Treasury.refreshRate(p,simulatedAt)
         refreshEarnedAwards()
     }
     fun save(){if(readOnly)return;refreshEarnedAwards();val j=toJson().toString();if(j!=currentJson){currentJson=j;prefs.edit().putString("state13",j).apply()}}
@@ -392,14 +401,48 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun active(id:String)=if(Catalog.get(id)?.group=="Fish")pets.count{it.active&&!it.dead&&it.kind.toString()==id} else placements.count{it.id==id}
     private fun change(id:String,n:Int){inventory[id]=(count(id)+n).coerceIn(0,999)}
     fun capacity()=max(if(master)30 else Catalog.capacity(level),activePets().size)
+    fun fishPurchaseBlock(item:Item):String?=when{
+        readOnly->"Open the game to buy fish"
+        item.group!="Fish"||Catalog.get(item.id)!=item->"Invalid fish"
+        !allowed(item.id)->"Supporter Pack required"
+        level<item.level->"Unlocks at level ${item.level}"
+        !master&&coins<item.price->"Not enough gold"
+        livingPets().size>=500->"Collection full"
+        else->null
+    }
+    fun purchaseFish(item:Item):Pet?{
+        if(readOnly)return null
+        advance()
+        if(fishPurchaseBlock(item)!=null)return null
+        if(!master)coins-=item.price
+        val p=createPet(item.id.toInt(),Rarity.roll(),false);purchases++;save();return p
+    }
+    // Only sell a stored duplicate of the same species AND rarity; keep discoveries.
+    fun canSellFish(id:Long):Boolean {
+        val p=pet(id) ?: return false
+        return !readOnly&&!p.dead&&!p.active&&allowed(p.kind.toString())&&livingPets().any{it.id!=id&&it.kind==p.kind&&it.rarity==p.rarity}
+    }
+    fun sellFish(id:Long):String{
+        if(readOnly)return "Open the game to sell fish"
+        advance()
+        if(!canSellFish(id))return "Only stored duplicates can be sold"
+        val p=pet(id) ?: return "Fish not found"
+        val refund=Economy.resale(Catalog.fish[p.kind].price)
+        pets.remove(p)
+        if(!master)coins=(coins+refund).coerceAtMost(100000000)
+        save();return if(master)"Duplicate sold · ${refund} gold test value" else "Duplicate sold · +${refund} gold"
+    }
     fun buy(item:Item,aspect:Float=1.5f,wallAspect:Float=0f):String{
+        if(readOnly)return "Open the game to shop"
+        if(item.group=="Fish"){
+            val p=purchaseFish(item) ?: return fishPurchaseBlock(item) ?: "Purchase unavailable"
+            return "${p.rarity.label} ${item.name}! Stored as #${p.id}"
+        }
         advance();if(!allowed(item.id))return "Supporter Pack required";if(item.id in Catalog.supporterDecor)return "Included in Supporter Pack · open Items";if(level<item.level)return "Unlocks at level ${item.level}";if(!master&&coins<item.price)return "Not enough coins";if(item.group=="Gear"&&item.id in gear)return "Already owned"
-        if(item.group=="Fish"&&livingPets().size>=500)return "Collection full"
         if(item.group=="Backgrounds"&&item.id in ownedBackgrounds)return "Background already owned"
         val gearSpot=if(item.group=="Gear"){DecorGeometry.findGearSpot(defaultGear(item.id),placements+gearPositions.values,aspect,wallAspect) ?: return "No room for equipment · move a decoration first"}else null
         if(!master)coins-=item.price
         when(item.group){
-            "Fish"->{val rarity=Rarity.roll();val p=createPet(item.id.toInt(),rarity,false);purchases++;save();return "${rarity.label} ${item.name}! Stored as #${p.id}"}
             "Food"->if(item.id=="food")feeds+=20 else premium+=20
             "Gear"->{gear.add(item.id);gearPositions[item.id]=gearSpot!!;if(item.id=="lamp")lampOn=true}
             "Backgrounds"->{ownedBackgrounds.add(item.id);backgroundId=item.id}
@@ -486,19 +529,19 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     fun popMessage():String?{val m=message;message=null;return m}
     fun clean():String{
         advance();val reward=quality<=75f;quality=100f;for(p in activePets()){if(p.illness==null)p.health=(p.health+4).coerceAtMost(100f);p.happiness=(p.happiness+5).coerceAtMost(100f);Treasury.refreshRate(p,System.currentTimeMillis())}
-        if(reward){cleaned++;coins+=15;gainXp(10)};save();return if(reward)"Tank cleaned! +15 gold, +10 XP" else "Water is clean"
+        if(reward){cleaned++;coins+=Economy.CLEAN_GOLD;gainXp(10)};save();return if(reward)"Tank cleaned! +${Economy.CLEAN_GOLD} gold, +10 XP" else "Water is clean"
     }
     fun rescueFood():String{if(feeds+premium>0||coins>=30)return "Buy food from the shop";feeds+=10;save();return "10 emergency servings added"}
     fun canDaily()=lastDaily!=today()
     private fun today()=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(java.util.Date())
-    fun daily():String{val today=today();if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=100;feeds+=20;save();return "Daily gift: +100 gold, +20 food"}
+    fun daily():String{val today=today();if(lastDaily==today)return "Daily gift already claimed";lastDaily=today;coins+=Economy.DAILY_GOLD;feeds+=Economy.DAILY_FOOD;save();return "Daily gift: +${Economy.DAILY_GOLD} gold, +${Economy.DAILY_FOOD} food"}
     private fun seedMaster(){
         if(!master)return
         masterSupporter=false;testReceipt=false;starterGranted=false;aquariumName="";lightingPalette=0;ambientMode=0;premiumLanternOn=true;rewardedDay="";rewardedCount=0;testGiftGold=0;testGiftFood=0;testGiftPremium=0
         level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
         pets.clear();inventory.clear();placements.clear();gear.clear();gearPositions.clear();seen.clear();seenRarities.clear();discovered.clear();claimed.clear();earnedAwards.clear();drops.clear();ownedBackgrounds.clear();nextId=1
         eaten=0;purchases=0;placed=0;cleaned=0;collected=0;lastDaily="";message=null
-        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true;hiddenWallpaperGear.clear();musicVolume=40;effectsVolume=70
+        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true;hiddenWallpaperGear.clear();rewardAnimations=true;rewardSounds=true;rewardHaptics=false;skipPurchaseAnimation=false;musicVolume=40;effectsVolume=70
         val now=System.currentTimeMillis();simulatedAt=now
         for(k in Catalog.fish.indices.filter{allowed(it.toString())})for(r in Rarity.values())createPet(k,r,k==0,now)
         for(item in Catalog.other.filter{allowed(it.id)})when(item.group){"Decor","Medicine"->inventory[item.id]=999;"Gear"->gear.add(item.id)}
@@ -579,19 +622,19 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         advance(now);save();return "Simulated $hours hours"
     }
     private fun rawAwards()=listOf(
-        Award("first","First Companion","Buy a fish",1,purchases,100),Award("feeder","Master Feeder","Feed 100 individual bites",100,eaten,300),
-        Award("collector","Fish Collector","Discover 10 species",10,seen.count{!Catalog.isPremium(it)},1000),Award("decorator","Aquascape Artist","Place 10 decorations",10,placed,500),
-        Award("clean","Crystal Clear","Clean dirty water 5 times",5,cleaned,750),Award("master","Master Aquarist","Reach level 50",50,level,10000),
-        Award("goldhunt","Gold Hunter","Collect 100 gold drops",100,collected,300),
-        Award("rare","Lucky Aquarist","Discover a rare, epic or legendary fish",1,if(seenRarities.any{it in listOf("RARE","EPIC","LEGENDARY")})1 else 0,250),
-        Award("legend","Legendary Discovery","Discover a legendary fish",1,if("LEGENDARY" in seenRarities)1 else 0,1500),
-        Award("tiers","Master Collector","Discover all five rarity tiers",5,seenRarities.size,1000),
-        Award("goldtank","Golden Aquarium","Own 5 legendary fish",5,pets.count{!it.dead&&it.rarity==Rarity.LEGENDARY},3000),
-        Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,500),
-        Award("scenic","Aquascape Explorer","Own 4 different aquarium backgrounds",4,ownedBackgrounds.count{!Catalog.isPremium(it)},500),
-        Award("scenicmaster","Master of Habitats","Own every free aquarium background",Catalog.FREE_BACKGROUNDS,ownedBackgrounds.count{!Catalog.isPremium(it)},2500),
-        Award("variantmaster","Living Encyclopedia","Discover all 70 free fish variants",Catalog.FREE_SPECIES*Rarity.values().size,freeDiscovered(),10000)
-    )+(0 until Catalog.FREE_SPECIES).map{k->Award("variant_$k","${Catalog.fish[k].name} collection","Discover all 5 rarities of this species",5,discoveredCount(k),300+Catalog.fish[k].level*20)}
+        Award("first","First Companion","Buy a fish",1,purchases,75),Award("feeder","Master Feeder","Feed 100 individual bites",100,eaten,200),
+        Award("collector","Fish Collector","Discover 10 species",10,seen.count{!Catalog.isPremium(it)},400),Award("decorator","Aquascape Artist","Place 10 decorations",10,placed,200),
+        Award("clean","Crystal Clear","Clean dirty water 5 times",5,cleaned,250),Award("master","Master Aquarist","Reach level 50",50,level,2000),
+        Award("goldhunt","Gold Hunter","Collect 100 gold drops",100,collected,150),
+        Award("rare","Lucky Aquarist","Discover a rare, epic or legendary fish",1,if(seenRarities.any{it in listOf("RARE","EPIC","LEGENDARY")})1 else 0,125),
+        Award("legend","Legendary Discovery","Discover a legendary fish",1,if("LEGENDARY" in seenRarities)1 else 0,500),
+        Award("tiers","Master Collector","Discover all five rarity tiers",5,seenRarities.size,400),
+        Award("goldtank","Golden Aquarium","Own 5 legendary fish",5,pets.count{!it.dead&&it.rarity==Rarity.LEGENDARY},1000),
+        Award("perfect","Perfect Care","Have an active fish at full health, 90% fullness and 90% happiness",1,if(activePets().any{it.health>=100f&&it.hunger<=10f&&it.happiness>=90f})1 else 0,200),
+        Award("scenic","Aquascape Explorer","Own 4 different aquarium backgrounds",4,ownedBackgrounds.count{!Catalog.isPremium(it)},250),
+        Award("scenicmaster","Master of Habitats","Own every free aquarium background",Catalog.FREE_BACKGROUNDS,ownedBackgrounds.count{!Catalog.isPremium(it)},1000),
+        Award("variantmaster","Living Encyclopedia","Discover all 70 free fish variants",Catalog.FREE_SPECIES*Rarity.values().size,freeDiscovered(),3000)
+    )+(0 until Catalog.FREE_SPECIES).map{k->Award("variant_$k","${Catalog.fish[k].name} collection","Discover all 5 rarities of this species",5,discoveredCount(k),150+Catalog.fish[k].level*10)}
     private fun refreshEarnedAwards(){
         earnedAwards.addAll(AwardLedger.earnedIds(rawAwards()))
         earnedAwards.addAll(claimed)

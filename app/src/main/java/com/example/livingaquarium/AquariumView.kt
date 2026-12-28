@@ -256,6 +256,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     var inspect:(Long)->Unit={}
     var feedback:(String)->Unit={}
     var sound:(String)->Unit={}
+    var collectedAt:(Float,Float)->Unit={_,_->}
     var changed:()->Unit={}
     var running=true
         set(v){field=v;last=SystemClock.elapsedRealtime();if(v&&!wallpaper)invalidate()}
@@ -387,7 +388,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
                 for(f in falling.take(30)){val pos=fallPosition(f);candidates.add(Suction(pos.first,pos.second,d.x,(d.y-.055f).coerceAtLeast(.05f),f.drop.rarity,.08f))}
                 // Atomic credit and removal; the particles are presentation only.
                 val result=state.collectAll()
-                if(result.startsWith("+")){suction.addAll(candidates.take(36));sound("gold")}
+                if(result.startsWith("+")){suction.addAll(candidates.take(36));sound("gold");collectedAt(d.x,d.y)}
                 feedback(result);refreshPiles(false)
             }
         }
@@ -439,9 +440,9 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             }
             if(lanternIndex!=null){lanternTouch=lanternIndex;downX=e.x;downY=e.y;gearMoved=false;return true}
             val drop=falling.minByOrNull{val pos=fallPosition(it);hypot((pos.first-x)*w,(pos.second-y)*h)}
-            if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){val result=state.collectDrop(drop.drop.key);if(result.startsWith("+"))sound("gold");feedback(result);refreshPiles(false);changed();invalidate();return true}}
+            if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){val result=state.collectDrop(drop.drop.key);if(result.startsWith("+")){sound("gold");collectedAt(x,y)};feedback(result);refreshPiles(false);changed();invalidate();return true}}
             val slot=piles.keys.minByOrNull{hypot((pileX(it)-x)*w,(pileY(it)-y)*h)}
-            if(slot!=null&&hypot((pileX(slot)-x)*w,(pileY(slot)-y)*h)<w*.105f){val result=state.collectSlot(slot);if(result.startsWith("+"))sound("gold");feedback(result);refreshPiles(false);changed();invalidate();return true}
+            if(slot!=null&&hypot((pileX(slot)-x)*w,(pileY(slot)-y)*h)<w*.105f){val result=state.collectSlot(slot);if(result.startsWith("+")){sound("gold");collectedAt(x,y)};feedback(result);refreshPiles(false);changed();invalidate();return true}
             feed(x,y);return true
         }
         return true
