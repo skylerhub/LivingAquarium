@@ -56,7 +56,6 @@ class Art(private val context:Context?=null) {
             "anemone"->R.drawable.decor_anemone
             "premium_crystal"->R.drawable.decor_premium_crystal
             "premium_oyster"->R.drawable.decor_premium_oyster
-            "premium_oyster_closed"->R.drawable.decor_premium_oyster_closed
             "premium_lantern"->R.drawable.decor_premium_lantern
             "premium_anemone"->R.drawable.decor_premium_anemone
             else->return null
@@ -70,10 +69,15 @@ class Art(private val context:Context?=null) {
     private fun oval(c:Canvas,l:Float,t:Float,r:Float,b:Float,col:Int){fill(col);c.drawOval(l,t,r,b,p)}
     private val detailed=DetailedArt(context)
     private val supporterArt=PremiumDecorArt()
+    private val oysterArt=OysterSpriteArt(context)
     fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness)
     private val sideMesh=FloatArray(2*7*9)
     private val simpleMesh=FloatArray(2*3*5)
     fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false,mirror:Boolean=false,lit:Boolean=true,effects:Boolean=true){
+        val r=size*DecorHabitat.scale(id)*.5f
+        // A static open thumbnail uses the identical open pose. All actual
+        // animation, including fully open and shut, reads from one atlas.
+        if(id=="premium_oyster"&&t!=0f&&oysterArt.draw(c,x,y,r,t))return
         val sprite=decorImage(id)
         if(sprite==null){
             detailed.objectArt(c,id,x,y,size,t,still)
@@ -86,7 +90,6 @@ class Art(private val context:Context?=null) {
             }
             return
         }
-        val r=size*DecorHabitat.scale(id)*.5f
         fill(Color.WHITE)
         if(SideDecor.isSide(id)){
             val saved=c.save();c.translate(x,y);if(mirror)c.scale(-1f,1f)
@@ -105,7 +108,6 @@ class Art(private val context:Context?=null) {
             }
             c.restoreToCount(saved)
         }else when(id){
-            "premium_oyster"->supporterArt.oyster(c,sprite,decorImage("premium_oyster_closed"),x,y,r,t)
             "premium_crystal"->supporterArt.crystal(c,sprite,x,y,r,t,effects)
             "premium_lantern"->supporterArt.lantern(c,sprite,x,y,r,t,lit,effects)
             "premium_anemone"->{

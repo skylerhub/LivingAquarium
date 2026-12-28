@@ -47,7 +47,7 @@ object Catalog {
         Item("auto","Auto Feeder","Gear",20,1500,"Epic","Tap to dispense a serving. Optional automatic feeding every 35s."),
         Item("collector","Auto Gold Collector","Gear",25,1800,"Epic","Tap to suction existing gold. Optional automatic collection of new gold."),
         Item("premium_crystal","Mystic Crystal","Decor",1,0,"Supporter","Cyan and violet crystals glow independently in gentle cycles."),
-        Item("premium_oyster","Pearl Oyster","Decor",1,0,"Supporter","A hinged shell closes completely over its pearl and slowly reopens."),
+        Item("premium_oyster","Pearl Oyster","Decor",1,0,"Supporter","A realistically hinged shell with a polished pearl that slowly closes and reopens."),
         Item("premium_lantern","Zen Lantern","Decor",1,0,"Supporter","Tap to light or extinguish its softly flickering flame. Small fish can pass through its lower arch."),
         Item("premium_anemone","Mystic Anemone","Decor",1,0,"Supporter","Soft pink tentacles drift gently in the water.")
     )

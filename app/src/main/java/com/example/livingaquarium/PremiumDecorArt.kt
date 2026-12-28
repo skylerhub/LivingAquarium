@@ -12,13 +12,6 @@ class PremiumDecorArt {
         private fun polygon(vararg xy:Float)=Path().apply{
             moveTo(xy[0],xy[1]);for(i in 2 until xy.size step 2)lineTo(xy[i],xy[i+1]);close()
         }
-        private val innerLid=polygon(0f,0f,448f,0f,448f,244f,397f,245f,368f,248f,326f,249f,285f,246f,263f,229f,247f,221f,211f,218f,180f,221f,155f,214f,127f,205f,91f,194f,44f,178f,0f,177f)
-        // At the closed pose the exterior is a real separate illustration.
-        // Its upper valve is isolated at the scalloped seam.
-        private val outerLid=polygon(0f,0f,448f,0f,448f,322f,423f,329f,397f,336f,373f,328f,354f,327f,323f,341f,299f,343f,274f,333f,249f,329f,224f,332f,205f,328f,182f,317f,163f,318f,145f,327f,127f,332f,103f,321f,86f,313f,67f,325f,48f,323f,17f,325f,0f,323f)
-        private val lowerShell=Path().apply{
-            addRect(0f,0f,PIX,PIX,Path.Direction.CW);op(innerLid,Path.Op.DIFFERENCE)
-        }
         private val cyanFacets=polygon(105f,79f,149f,9f,207f,59f,212f,150f,234f,108f,281f,92f,292f,131f,268f,234f,247f,282f,147f,282f,119f,208f)
         private val violetFacets=polygon(243f,190f,282f,141f,355f,115f,404f,164f,392f,232f,408f,237f,388f,287f,357f,330f,271f,345f,221f,287f,213f,235f)
         private val panes=Path().apply{
@@ -110,38 +103,6 @@ class PremiumDecorArt {
                 c.restoreToCount(saved)
             }
             // OFF draws only the original dark glass. No flame or halo.
-        }
-    }
-    fun oyster(c:Canvas,open:Bitmap,closed:Bitmap?,x:Float,y:Float,r:Float,t:Float){
-        local(c,x,y,r){
-            val a=PremiumDecorMotion.closure(t)
-            if(a<.001f||closed==null){bitmap(c,open);return@local}
-            if(a>.999f){bitmap(c,closed);return@local}
-            // The lower valve is stationary. Rotate the isolated inside lid
-            // toward an edge-on hinge, then reveal its separately illustrated
-            // exterior as it swings down over the pearl. Never mesh-stretch
-            // the pearl, substrate, or complete shell.
-            val base=c.save();c.clipPath(lowerShell);bitmap(c,open);c.restoreToCount(base)
-            val p1=(a/.68f).coerceIn(0f,1f)
-            if(a<.76f){
-                val token=c.save()
-                c.scale(1f,max(.045f,cos(p1*PI.toFloat()*.5f)),224f,226f)
-                c.clipPath(innerLid)
-                val opacity=(255*(1f-((a-.60f)/.16f).coerceIn(0f,1f))).toInt()
-                bitmap(c,open,opacity);c.restoreToCount(token)
-            }
-            if(a>.55f){
-                val q=((a-.55f)/.45f).coerceIn(0f,1f)
-                val token=c.save()
-                // Outer upper valve moves from the same hinge to its seated seam.
-                c.scale(1f,.12f+.88f*sin(q*PI.toFloat()*.5f),224f,226f)
-                c.clipPath(outerLid)
-                bitmap(c,closed,(255*((a-.55f)/.16f).coerceIn(0f,1f)).toInt())
-                c.restoreToCount(token)
-            }
-            // Seam and shell edging match the fully shut authored silhouette.
-            // Blend only in the final few degrees, with a fixed bottom anchor.
-            if(a>.88f)bitmap(c,closed,(255*((a-.88f)/.12f).coerceIn(0f,1f)).toInt())
         }
     }
 }

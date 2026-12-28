@@ -18,7 +18,10 @@ object PremiumDecorMotion {
             else->0f
         }
     }
-    fun lidBucket(t:Float)=(closure(t)*8f).roundToInt().coerceIn(0,8)
+    // The same authored hinge pose drives artwork and collision. Each coarse
+    // collision bucket covers the union of all corresponding atlas frames.
+    fun oysterFrame(t:Float)=(closure(t)*28f).roundToInt().coerceIn(0,28)
+    fun lidBucket(t:Float)=(oysterFrame(t)*8f/28f).roundToInt().coerceIn(0,8)
     fun cyan(t:Float)=.32f+.68f*(.5f+.5f*sin(t*1.07f))
     fun violet(t:Float)=.30f+.70f*(.5f+.5f*sin(t*.81f+2.3f))
     fun flame(t:Float)=(.74f+.13f*sin(t*3.7f)+.08f*sin(t*6.8f+1.1f)+.045f*sin(t*9.3f)).coerceIn(.50f,1f)

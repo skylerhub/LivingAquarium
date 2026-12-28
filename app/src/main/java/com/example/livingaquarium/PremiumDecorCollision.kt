@@ -33,39 +33,62 @@ object PremiumDecorCollision {
         box(88,312,174,377),box(205,277,275,333),
         box(55,354,379,409),box(87,409,341,437)
     )
-    // Oyster base/pearl never move, even while the lid is swinging shut.
-    private val oysterBase=listOf(
-        box(38,245,161,286),box(165,224,264,298),box(264,256,385,298),
-        box(20,284,409,332),box(53,332,389,377),box(90,377,342,421)
+    // Nine pose buckets, each measured from the union of its actual rendered silhouettes.
+    // Adjacent rectangular strips are merged; empty water outside the shell is not solid.
+    private val oysterPoses=listOf(
+        listOf( // pose 0: 13 rigid strips
+            box(75,100,249,124),box(50,124,324,149),box(75,149,398,174),box(75,174,423,199),
+            box(100,199,423,224),box(149,224,448,249),box(174,249,423,274),box(50,274,398,299),
+            box(0,299,373,324),box(25,324,398,348),box(50,348,398,373),box(75,373,373,398),
+            box(124,398,348,423)
+        ),
+        listOf( // pose 1: 13 rigid strips
+            box(100,100,224,124),box(50,124,324,149),box(50,149,373,174),box(50,174,398,199),
+            box(75,199,423,224),box(124,224,423,249),box(174,249,423,274),box(50,274,398,299),
+            box(0,299,373,324),box(25,324,398,348),box(50,348,398,373),box(75,373,373,398),
+            box(124,398,348,423)
+        ),
+        listOf( // pose 2: 12 rigid strips
+            box(75,124,299,149),box(25,149,348,174),box(50,174,373,199),box(50,199,398,224),
+            box(124,224,423,249),box(149,249,423,274),box(50,274,423,299),box(0,299,373,324),
+            box(25,324,398,348),box(50,348,398,373),box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 3: 12 rigid strips
+            box(124,124,224,149),box(50,149,299,174),box(25,174,348,199),box(25,199,398,224),
+            box(50,224,398,249),box(149,249,423,274),box(50,274,423,299),box(0,299,373,324),
+            box(25,324,398,348),box(50,348,398,373),box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 4: 11 rigid strips
+            box(100,149,249,174),box(25,174,324,199),box(25,199,373,224),box(50,224,398,249),
+            box(124,249,423,274),box(50,274,423,299),box(0,299,398,324),box(25,324,398,348),
+            box(50,348,398,373),box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 5: 10 rigid strips
+            box(50,174,299,199),box(25,199,348,224),box(25,224,373,249),box(25,249,398,274),
+            box(50,274,423,299),box(0,299,423,324),box(25,324,398,348),box(50,348,398,373),
+            box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 6: 10 rigid strips
+            box(149,174,224,199),box(50,199,299,224),box(25,224,348,249),box(0,249,373,274),
+            box(25,274,398,299),box(0,299,423,324),box(25,324,398,348),box(50,348,398,373),
+            box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 7: 8 rigid strips
+            box(100,199,274,224),box(50,224,324,249),box(0,249,373,274),box(0,274,398,324),
+            box(25,324,423,348),box(50,348,398,373),box(75,373,373,398),box(124,398,348,423)
+        ),
+        listOf( // pose 8: 9 rigid strips
+            box(149,199,174,224),box(75,224,299,249),box(25,249,348,274),box(0,274,373,299),
+            box(0,299,398,324),box(25,324,398,348),box(50,348,398,373),box(75,373,373,398),
+            box(124,398,348,423)
+        )
     )
-    private val oysterInside=listOf(
-        box(153,28,278,71),box(93,65,319,109),box(43,108,369,158),
-        box(51,158,407,200),box(129,200,434,241)
-    )
-    private val oysterOutside=listOf(
-        box(160,211,291,245),box(80,245,373,282),box(23,282,426,324)
-    )
-    private fun project(b:PixelBox,scale:Float)=PixelBox(b.l,226f+(b.t-226f)*scale,b.r,226f+(b.b-226f)*scale)
     fun boxes(id:String,lidBucket:Int=0):List<PixelBox> = when(id){
         "premium_crystal"->crystal
         "premium_lantern"->lantern
         // Metal anchor and rocks are rigid, not the softly waving tentacles.
         "premium_anemone"->anchor
-        "premium_oyster"->{
-            val a=lidBucket.coerceIn(0,8)/8f
-            val out=ArrayList<PixelBox>(14);out.addAll(oysterBase)
-            if(a<.85f){
-                val p=(a/.68f).coerceIn(0f,1f)
-                val scale=kotlin.math.max(.08f,kotlin.math.cos(p*kotlin.math.PI.toFloat()*.5f))
-                out.addAll(oysterInside.map{project(it,scale)})
-            }
-            if(a>.5f){
-                val q=((a-.5f)/.5f).coerceIn(0f,1f)
-                val scale=.12f+.88f*kotlin.math.sin(q*kotlin.math.PI.toFloat()*.5f)
-                out.addAll(oysterOutside.map{project(it,scale)})
-            }
-            out
-        }
+        "premium_oyster"->oysterPoses[lidBucket.coerceIn(0,8)]
         else->emptyList()
     }
     fun solids(index:Int,p:Placement,aspect:Float,z:Float,lidBucket:Int=0):List<AquariumDepth.Solid>{
