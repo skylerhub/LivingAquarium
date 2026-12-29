@@ -9,11 +9,31 @@ android {
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+    // Use a private, reusable test signing identity supplied by CI.
+    // Local development without secrets can still use Android's debug key.
+    def testKeyPath = System.getenv('LA_TEST_KEYSTORE_PATH')
+    def testKeyPassword = System.getenv('LA_TEST_KEYSTORE_PASSWORD')
+    if (testKeyPath && testKeyPassword) {
+        signingConfigs {
+            stableTest {
+                storeFile file(testKeyPath)
+                storeType 'PKCS12'
+                storePassword testKeyPassword
+                keyAlias 'livingaquarium-test'
+                keyPassword testKeyPassword
+            }
+        }
+        buildTypes {
+            debug {
+                signingConfig signingConfigs.stableTest
+            }
+        }
+    }
     defaultConfig {
         applicationId 'com.example.livingaquarium'
         minSdk 23
         targetSdk 35
-        versionCode 22
-        versionName '2.3.4'
+        versionCode 23
+        versionName '2.3.5'
     }
 }

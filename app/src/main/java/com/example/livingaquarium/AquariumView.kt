@@ -193,8 +193,15 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             f.escapeTime=.95f;f.rest=0f
         }
     }
-    private data class Pellet(var x:Float,var y:Float,val premium:Boolean,var age:Float=0f)
+    private data class Pellet(val x:Float,var y:Float,val premium:Boolean,val funFeed:Boolean,var settled:Float=0f)
+    var funFeedMode=false
+        private set
+    fun selectFeedMode(funFeed:Boolean){funFeedMode=funFeed;modeChanged();invalidate()}
+    private fun feedFloor()=FeedMotion.floor(TankTerrain.horizon(state.backgroundId,wallpaper))
+    private fun waterTap(y:Float)=FeedMotion.waterTap(y,TankTerrain.horizon(state.backgroundId,wallpaper))
     private data class Spark(val x:Float,val y:Float,var life:Float=1f)
+    private data class PlayBite(val x:Float,val y:Float,var life:Float=.42f)
+    private val playBites=mutableListOf<PlayBite>()
     private data class Falling(val drop:GoldDrop,val x:Float,val y:Float,var age:Float=0f)
     private val fish=mutableListOf<Swimmer>()
     private val pellets=mutableListOf<Pellet>()
@@ -290,7 +297,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         last=SystemClock.elapsedRealtime();saveClock=0f
     }
     fun sync(){state.advance();syncFish();refreshPiles(true);if(!wallpaper)state.save();invalidate();changed()}
-    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();falling.clear();suction.clear();oldScene=null;sceneFade=0f;knownGold=emptySet();goldFloorKey="";goldFloor=null;autoClock=0f;steerClock=0f;cancelPlacement();sync()}
+    fun resetFromSave(){fish.clear();rosterKey="__reset__";pellets.clear();sparks.clear();playBites.clear();falling.clear();suction.clear();oldScene=null;sceneFade=0f;knownGold=emptySet();goldFloorKey="";goldFloor=null;autoClock=0f;steerClock=0f;cancelPlacement();sync()}
     fun startDecorating(){
         inspectMode=false;decorateMode=true;fish.forEach{if(it.visit!=null)endVisit(it)};selected=null;placementId=null;draft=null;dragging=false
         modeChanged();invalidate()
@@ -353,15 +360,27 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         }
         return true
     }
-    fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false){
-        if(wallpaper)return
-        // Inspect is an exclusive mode: no taps, buttons or auto-feeder may create food.
+    fun feed(x:Float=.5f,y:Float=.15f,quiet:Boolean=false,funFeed:Boolean=funFeedMode){
+        if(wallpaper||relaxMode)return
+        // Inspect/decorate are exclusive: no taps, buttons or auto-feeder create food.
         if(inspectMode||decorateMode){if(!quiet)feedback("Finish inspecting or placing first");return}
-        if(pellets.size>36){if(!quiet)feedback("Wait for the fish to finish eating");return}
-        if(state.activePets().isEmpty()){if(!quiet)feedback("Add a fish from inventory first");return}
-        val premium=state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
-        repeat(4){pellets.add(Pellet((x+(Random.nextFloat()-.5f)*.09f).coerceIn(.04f,.96f),(y+Random.nextFloat()*.025f).coerceIn(.03f,.86f),premium))}
-        if(!quiet)sound("feed");changed();invalidate()
+        if(!waterTap(y))return
+        if(state.activePets().isEmpty()){if(!quiet)feedback("Add a living fish from inventory first");return}
+        // Unlimited recreational servings, bounded *visible* particles. Oldest
+        // play pellets may be replaced, never real food or inventory.
+        if(funFeed){
+            while(pellets.count{it.funFeed}>FeedMotion.MAX_FUN-4){
+                val index=pellets.indexOfFirst{it.funFeed};if(index<0)break;pellets.removeAt(index)
+            }
+        }else if(pellets.count{!it.funFeed}>FeedMotion.MAX_NORMAL-4){
+            if(!quiet)feedback("Wait for the fish to finish eating");return
+        }
+        val premium=if(funFeed)false else state.takeFeed() ?: run{if(!quiet)feedback("Out of food · visit Shop or Care");return}
+        val surface=TankTerrain.horizon(state.backgroundId,wallpaper)
+        repeat(4){pellets.add(Pellet((x+(Random.nextFloat()-.5f)*.09f).coerceIn(.04f,.96f),FeedMotion.spawnY(y+Random.nextFloat()*.025f,surface),premium,funFeed))}
+        if(!quiet)sound("feed")
+        if(!funFeed)changed()
+        invalidate()
     }
     private fun pileX(slot:Int)=.095f+(slot%6)*.162f
     private fun pileY(slot:Int)=if(wallpaper){if(slot<6).795f else .847f}else{if(slot<6).914f else .967f}
@@ -376,7 +395,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             "lamp"->{state.lampOn=!state.lampOn;sound("tap");feedback(if(state.lampOn)"Moonlight on" else "Daylight on")}
             "pump"->{state.pumpOn=!state.pumpOn;sound("tap");feedback(if(state.pumpOn)"Air pump on" else "Air pump off")}
             "filter"->{sound("tap");feedback("Water filter active · Water ${state.quality.toInt()}% · ${Ecosystem.waterStatus(state.quality)}")}
-            "auto"->{val d=state.gearPositions[id] ?: return;feed(d.x,(d.y+.05f).coerceAtMost(.78f));autoClock=0f}
+            "auto"->{val d=state.gearPositions[id] ?: return;feed(d.x,(d.y+.05f).coerceAtMost(TankTerrain.horizon(state.backgroundId,wallpaper)-.03f),funFeed=false);autoClock=0f}
             "collector"->{
                 val d=state.gearPositions[id] ?: return
                 refreshPiles(true)
@@ -444,7 +463,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             if(drop!=null){val pos=fallPosition(drop);if(hypot((pos.first-x)*w,(pos.second-y)*h)<w*.065f){val result=state.collectDrop(drop.drop.key);if(result.startsWith("+")){sound("gold");collectedAt(x,y)};feedback(result);refreshPiles(false);changed();invalidate();return true}}
             val slot=piles.keys.minByOrNull{hypot((pileX(it)-x)*w,(pileY(it)-y)*h)}
             if(slot!=null&&hypot((pileX(slot)-x)*w,(pileY(slot)-y)*h)<w*.105f){val result=state.collectSlot(slot);if(result.startsWith("+")){sound("gold");collectedAt(x,y)};feedback(result);refreshPiles(false);changed();invalidate();return true}
-            feed(x,y);return true
+            if(waterTap(y))feed(x,y);return true
         }
         return true
     }
@@ -688,9 +707,16 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         falling.forEach{it.age+=dt};falling.removeAll{it.age>=2.7f};suction.forEach{it.age+=dt};suction.removeAll{it.age>=1.35f+it.delay}
         // Freeze already-dropped pellets and the auto-feeder during inspection.
         // Existing food is preserved and resumes after exiting inspection.
-        if(!wallpaper&&!inspectMode&&!decorateMode){
-            val iter=pellets.iterator();while(iter.hasNext()){val a=iter.next();a.age+=dt;a.y+=dt*(if(a.premium).035f else .028f);if(a.y>.91f||a.age>25f){iter.remove();state.waste()}}
-            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35}){val d=state.gearPositions["auto"];feed(d?.x ?: .5f,((d?.y ?: .09f)+.05f).coerceAtMost(.78f),true)}}}
+        if(!wallpaper&&!inspectMode&&!decorateMode&&!relaxMode){
+            val floorY=feedFloor()
+            val iter=pellets.iterator()
+            while(iter.hasNext()){
+                val a=iter.next()
+                val tick=FeedMotion.advance(a.y,a.settled,dt,floorY,a.premium)
+                a.y=tick.y;a.settled=tick.settled
+                if(FeedMotion.expired(a.settled)){iter.remove();if(!a.funFeed)state.waste()}
+            }
+            if("auto" in state.gear&&state.autoOn){autoClock+=dt;if(autoClock>35f){autoClock=0f;if(state.activePets().any{it.hunger>35}){val d=state.gearPositions["auto"];feed(d?.x ?: .5f,((d?.y ?: .09f)+.05f).coerceAtMost(TankTerrain.horizon(state.backgroundId,wallpaper)-.03f),quiet=true,funFeed=false)}}}
         }
         // Physical obstacles use cached footprints. Pair planning has its own
         // fixed lower-frequency clock; animation doesn't wait for planning ticks.
@@ -720,10 +746,22 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             f.avoidY=SwimSteering.smooth(f.avoidY,f.steerTargetY,dt,4.5f)
             f.avoidPressure=SwimSteering.smooth(f.avoidPressure,f.pressureTarget,dt,4f)
             f.burst=(f.burst-dt).coerceAtLeast(0f)
-            val target=if(!wallpaper&&!inspectMode&&!decorateMode&&pet.hunger>12&&!(pet.illness==Illness.DIGESTIVE&&pet.hunger<65f))pellets.filter{
-                if(bottom)it.y>=TankTerrain.horizon(state.backgroundId,wallpaper)-.07f
-                else it.y<=floor+(body(f,pet).hy/h*w)*.65f
-            }.minByOrNull{hypot((it.x-f.x)*w,(it.y-f.y)*h)}else null
+            val hungry=pet.hunger>12&&!(pet.illness==Illness.DIGESTIVE&&pet.hunger<65f)
+            val envelopeForFood=body(f,pet)
+            val back=TankTerrain.horizon(state.backgroundId,wallpaper)
+            // Prefer real food when hungry; full fish still chase play food.
+            // Compare against the reachable projected center at the sand edge.
+            var target:Pellet?=null
+            var bestScore=Float.POSITIVE_INFINITY
+            if(!wallpaper&&!inspectMode&&!decorateMode&&!relaxMode){
+                for(a in pellets){
+                    if(!a.funFeed&&!hungry)continue
+                    if(bottom&&a.y<back-.07f)continue
+                    val goalY=if(bottom)a.y.coerceIn((floor-.10f).coerceAtLeast(.04f),floor) else min(a.y,floor)
+                    val cost=hypot(a.x-f.x,(goalY-f.y)*aspect)+(if(a.funFeed&&hungry).15f else 0f)
+                    if(cost<bestScore){target=a;bestScore=cost}
+                }
+            }
             updateDepth(f,pet,dt,h/w,blockers,target!=null)
             f.habitatCooldown-=dt
             if(f.visit==null&&pet.health>=45f&&(pet.illness==null||pet.treatmentHours>0f)&&f.habitatCooldown<=0f&&clock>=nextHabitatAttempt&&target==null&&!inspectMode&&!decorateMode){
@@ -734,12 +772,22 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             if(pet.illness!=null&&pet.treatmentHours<=0f)f.visit?.restLeft=0f
             if(advanceVisit(f,pet,dt,w,h,target!=null,blockers))continue
             var baseAngle=f.goal
-            if(target!=null){
-                baseAngle=atan2((target.y-f.y)*aspect,target.x-f.x)
-                if(hypot((target.x-f.x)*w,(target.y-f.y)*h)<w*.056f){
-                    pellets.remove(target);state.eat(f.id,target.premium);sparks.add(Spark(f.x,f.y));state.popMessage()?.let{feedback(it)};changed()
+            target?.let{a->
+                val goalY=if(bottom)a.y.coerceIn((floor-.10f).coerceAtLeast(.04f),floor) else min(a.y,floor)
+                baseAngle=atan2((goalY-f.y)*aspect,a.x-f.x)
+                // Feed stays on the visible substrate; the body never has to
+                // cross its collision floor to reach it. Account for body size
+                // when reaching dropped food, without teleporting the fish.
+                val reach=(envelopeForFood.hx*.62f+.022f).coerceIn(.042f,.105f)
+                val near=hypot(a.x-f.x,(goalY-f.y)*aspect)<reach
+                if(near&&pellets.remove(a)){
+                    if(!a.funFeed){
+                        state.eat(f.id,a.premium);sparks.add(Spark(f.x,f.y))
+                        state.popMessage()?.let{feedback(it)};changed()
+                    }else playBites.add(PlayBite(a.x,a.y))
                 }
-            }else if(f.timer<=0f){
+            }
+            if(target==null&&f.timer<=0f){
                 f.goal=SwimSteering.wrap(f.goal+(Random.nextFloat()*2f-1f)*motion.wander)
                 f.timer=motion.period*(.7f+Random.nextFloat()*.65f)
                 if(f.kind==8)f.goal=atan2(sin(f.goal)*1.2f,cos(f.goal)*.85f)
@@ -793,8 +841,8 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             // Feed has priority but fish still gently spread around a pellet.
             val avoidWeight=if(target==null)1.0f else .65f
             val escaping=(f.escapeTime/.95f).coerceIn(0f,1f)*1.4f
-            var vx=cos(baseAngle)+f.avoidX*avoidWeight+edgeX*1.75f+f.escapeX*escaping
-            var vy=sin(baseAngle)*(if(bottom&&target==null).38f else 1f)+f.avoidY*avoidWeight+edgeY*1.65f+zone+f.escapeY*escaping
+            var vx=cos(baseAngle)+f.avoidX*avoidWeight+edgeX*(if(target==null)1.75f else .28f)+f.escapeX*escaping
+            var vy=sin(baseAngle)*(if(bottom&&target==null).38f else 1f)+f.avoidY*avoidWeight+edgeY*(if(target==null)1.65f else .20f)+zone+f.escapeY*escaping
             // Near-floor dragonet uses a gentle hover, not the old starfish crawl.
             if(f.kind==12&&target==null){
                 val hover=lower-.035f+.012f*sin(clock*.72f+CreatureMotion.spread(f.id)*6.28f)
@@ -815,7 +863,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             f.phase+=dt*CreatureMotion.phaseRate(f.kind,f.speed)*(1f+pet.rarity.ordinal*.045f)*Ecosystem.activity(pet)
             turnFace(f,dt)
         }
-        sparks.forEach{it.life-=dt};sparks.removeAll{it.life<=0f}
+        sparks.forEach{it.life-=dt};sparks.removeAll{it.life<=0f};playBites.forEach{it.life-=dt};playBites.removeAll{it.life<=0f}
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);sceneCache=null;oldScene=null;sceneFade=0f;goldFloor=null;goldFloorKey=""}
     private fun coin(c:Canvas,x:Float,y:Float,r:Float,rarity:Rarity,flat:Boolean=false){
@@ -882,7 +930,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             path.close();c.clipPath(path);token
         }else -1
         val layer=if(conceal>.04f)c.saveLayerAlpha(f.x*w-baseSize,f.y*h-baseSize,f.x*w+baseSize,f.y*h+baseSize,((1f-conceal)*255).toInt().coerceIn(0,255))else -1
-        art.fish(c,f.kind,f.x*w,f.y*h,size,f.phase,face,tilt,pet.rarity,state.rarityEffects&&!pet.dead&&pet.illness==null&&(!wallpaper||state.wallpaperFps!=20),wallpaper,AquariumDepth.haze(f.depth),if(pet.dead)1f else (1f-Ecosystem.activity(pet)),if(pet.dead)null else pet.illness)
+        art.fish(c,f.kind,f.x*w,f.y*h,size,f.phase,face,tilt,pet.rarity,state.rarityEffects&&!pet.dead&&pet.illness==null,wallpaper,AquariumDepth.haze(f.depth),if(pet.dead)1f else (1f-Ecosystem.activity(pet)),if(pet.dead)null else pet.illness,wallpaper&&state.wallpaperFps==20,clock+CreatureMotion.spread(f.id)*6.28f)
         if(layer>=0)c.restoreToCount(layer)
         if(clip>=0)c.restoreToCount(clip)
         if(!wallpaper&&conceal<.30f&&(inspectMode||v?.test==true)){color(if(v?.test==true&&!inspectMode)0xffeec876.toInt() else pet.rarity.tint);p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.0025f);c.drawCircle(f.x*w,f.y*h,baseSize*.65f,p);p.style=Paint.Style.FILL}
@@ -974,7 +1022,22 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
             val y=(displayY(pump.y)-t*.9f)*h;val x=pump.x*w+sin(t*12+i)*w*.012f
             if(y>0){val r=w*(.0045f+i%4*.0018f);color(0x88b1f4ff.toInt());p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.002f);c.drawCircle(x,y,r,p);p.style=Paint.Style.FILL;color(0xaaccffff.toInt());c.drawCircle(x-r*.35f,y-r*.4f,r*.2f,p)}
         }}
-        if(!inspectMode&&!decorateMode)for(a in pellets){val r=w*(if(a.premium).009f else .006f);color(if(a.premium)0xffe8b365.toInt() else 0xffcfae79.toInt());c.drawCircle(a.x*w,a.y*h,r,p);color(0xfff8dfa1.toInt());c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)}
+        if(!inspectMode&&!decorateMode){
+            for(a in pellets){
+                val r=w*(if(a.premium).009f else .006f)
+                val fade=FeedMotion.opacity(a.settled)
+                color(when{a.funFeed->0xffa3ecd9.toInt();a.premium->0xffe8b365.toInt();else->0xffcfae79.toInt()})
+                p.alpha=(255*fade).toInt();c.drawCircle(a.x*w,a.y*h,r,p)
+                color(if(a.funFeed)0xffe3fff6.toInt() else 0xfff8dfa1.toInt())
+                p.alpha=(255*fade).toInt();c.drawCircle(a.x*w-r*.25f,a.y*h-r*.25f,r*.3f,p)
+            }
+            for(b in playBites){
+                val t=(b.life/.42f).coerceIn(0f,1f)
+                color(Color.argb((t*145).toInt(),172,255,227));p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,w*.002f)
+                c.drawCircle(b.x*w,b.y*h,w*(.008f+.017f*(1f-t)),p);p.style=Paint.Style.FILL
+            }
+        }
+        p.alpha=255
         val murk=Ecosystem.murk(state.quality)
         if(murk>0f){
             // Dense green-brown suspended haze and particulate drift, not transparent fish.

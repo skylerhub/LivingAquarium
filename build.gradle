@@ -62,10 +62,12 @@ if (!mainSource.isFile() || !stateSource.isFile() || !appGradle.isFile() ||
         !mainSource.getText('UTF-8').contains('purchaseAndReveal(') ||
         !file('app/src/main/java/com/example/livingaquarium/PlantMotion.kt').isFile() ||
         !file('app/src/main/java/com/example/livingaquarium/ShareGame.kt').isFile() ||
+        !file('app/src/main/java/com/example/livingaquarium/FeedMotion.kt').isFile() ||
+        !mainSource.getText('UTF-8').contains('funFeedButton') ||
         !appGradle.getText('UTF-8').contains('buildFeatures { buildConfig true }')) {
-    throw new GradleException('Living Aquarium v2.3.4 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
+    throw new GradleException('Living Aquarium v2.3.5 source missing or old: upload the ENTIRE app folder at the repository root. Do not upload loose Kotlin files.')
 }
 def buildCode = appGradle.getText('UTF-8') =~ /versionCode\s+(\d+)/
-if (!buildCode.find() || buildCode.group(1).toInteger() < 22) {
-    throw new GradleException('Old application module: upload app/build.gradle from the 2.3.4 project (versionCode 22 or later).')
+if (!buildCode.find() || buildCode.group(1).toInteger() < 23) {
+    throw new GradleException('Old application module: upload app/build.gradle from the 2.3.5 project (versionCode 23 or later).')
 }

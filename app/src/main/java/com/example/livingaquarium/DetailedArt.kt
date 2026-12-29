@@ -41,6 +41,49 @@ class DetailedArt(private val context:Context?=null) {
                 0f,0f,0f,1f,0f))
         }
     }
+    // A warm, alpha-preserving shimmer pulses directly within the animated fish
+    // texture. Cache the complete condition/depth/pulse color matrices once;
+    // the wallpaper still draws a single cached fish frame.
+    private val legendaryFilters by lazy {
+        Array(54*5){i->
+            val index=i%54;val level=i/54
+            val t=index%9/8f*.23f;val shade=index/9/5f*.62f
+            val a=(1f-t)*(1f-shade);val gray=(1f-t)*shade*.55f
+            val glow=.025f+level*.034f
+            ColorMatrixColorFilter(floatArrayOf(
+                (a+gray*.213f)*(1f-glow),gray*.715f*(1f-glow),gray*.072f*(1f-glow),0f,39f*t+72f*shade*.35f+255f*glow,
+                gray*.213f*(1f-glow),(a+gray*.715f)*(1f-glow),gray*.072f*(1f-glow),0f,111f*t+86f*shade*.35f+222f*glow,
+                gray*.213f*(1f-glow),gray*.715f*(1f-glow),(a+gray*.072f)*(1f-glow),0f,126f*t+87f*shade*.35f+136f*glow,
+                0f,0f,0f,1f,0f))
+        }
+    }
+    private val legendaryAura=RadialGradient(0f,0f,90f,intArrayOf(0x68ffe8a0,0x42ffdd86,0x14f9cb63,0x00ffca60),floatArrayOf(0f,.38f,.72f,1f),Shader.TileMode.CLAMP)
+    private val fishRect=RectF(-EDGE,-EDGE,EDGE,EDGE)
+    private fun legendaryBack(c:Canvas,k:Int,t:Float,haze:Float,battery:Boolean){
+        val pulse=.5f+.5f*sin(t*1.15f)
+        c.save()
+        if(k!=8&&k!=13)c.scale(1.06f,.63f)
+        use(Color.WHITE);p.shader=legendaryAura
+        p.alpha=((105f+85f*pulse)*(1f-.38f*haze)*(if(battery).82f else 1f)).toInt()
+        c.drawCircle(0f,0f,90f,p);p.shader=null;p.alpha=255;c.restore()
+    }
+    private fun legendaryFront(c:Canvas,k:Int,t:Float,haze:Float,battery:Boolean){
+        // Soft points lift from the fins and drift away. No new particles,
+        // bitmaps, shaders, paths or compositing layers are allocated per frame.
+        val n=if(battery)3 else 6
+        for(i in 0 until n){
+            val u=((t*.38f+i*.173f)%1f+1f)%1f
+            val lx=if(k==8||k==13)(i%3-1)*21f+sin(u*3.14f+i)*8f else -25f-u*59f+sin(i*2.1f)*8f
+            val ly=if(k==8||k==13)18f+u*56f else sin(i*2.4f)*22f+sin(u*3.14f)*9f
+            val twinkle=sin(u*PI.toFloat()).coerceAtLeast(0f)
+            val a=(twinkle*twinkle*(if(battery)178f else 218f)*(1f-.38f*haze)).toInt()
+            val r=1.4f+1.3f*twinkle
+            use(Color.argb(a,255,224,138));c.drawCircle(lx,ly,r,p)
+            use(Color.argb(a,255,250,215));p.strokeWidth=.9f
+            c.drawLine(lx-r*1.9f,ly,lx+r*1.9f,ly,p)
+            c.drawLine(lx,ly-r*2.4f,lx,ly+r*2.4f,p)
+        }
+    }
     private val vertices=FloatArray((COLS+1)*(ROWS+1)*2)
     private val meshX=FloatArray((COLS+1)*(ROWS+1)){i->-EDGE+(i%(COLS+1))*2f*EDGE/COLS}
     private val meshY=FloatArray(meshX.size){i->-EDGE+(i/(COLS+1))*2f*EDGE/ROWS}
@@ -156,7 +199,7 @@ class DetailedArt(private val context:Context?=null) {
         val c=Canvas(out);c.translate(WALL_PIXELS*.5f,WALL_PIXELS*.5f);c.scale(WALL_PIXELS/(EDGE*2),WALL_PIXELS/(EDGE*2))
         mesh(c,b,k,frame*2f*PI.toFloat()/WALL_FRAMES,rarity,true);wallSprites.put(key,out);return out
     }
-    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null){
+    fun fish(c:Canvas,k:Int,x:Float,y:Float,size:Float,phase:Float,face:Float,tilt:Float,rarity:Rarity,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null,battery:Boolean=false,effectTime:Float=phase){
         val key="fish:$k:${rarity.ordinal}"
         // Original transparent 320px sprite replaces the procedural painting.
         // No runtime rarity tint: all five variants are individually illustrated.
@@ -165,10 +208,14 @@ class DetailedArt(private val context:Context?=null) {
         c.save();c.translate(x,y)
         if(k==13){c.rotate(tilt);c.scale(size/100f,size/100f)}
         else{c.rotate(tilt);c.scale(size/100f*face,size/100f)}
-        val filter=depthFilters[(condition.coerceIn(0f,1f)*5f).roundToInt()*9+(depthHaze.coerceIn(0f,1f)*8f).roundToInt()]
+        val filterIndex=(condition.coerceIn(0f,1f)*5f).roundToInt()*9+(depthHaze.coerceIn(0f,1f)*8f).roundToInt()
+        val legendary=effects&&rarity==Rarity.LEGENDARY
+        val sheen=((.5f+.5f*sin(effectTime*1.65f))*4f).roundToInt().coerceIn(0,4)
+        val filter=if(legendary)legendaryFilters[sheen*54+filterIndex] else depthFilters[filterIndex]
+        if(legendary)legendaryBack(c,k,effectTime,depthHaze,battery)
         if(wallpaper){
             val frame=wallFrame(b,k,rarity,phase)
-            use(Color.WHITE);p.colorFilter=filter;c.drawBitmap(frame,null,RectF(-EDGE,-EDGE,EDGE,EDGE),p);p.colorFilter=null
+            use(Color.WHITE);p.colorFilter=filter;c.drawBitmap(frame,null,fishRect,p);p.colorFilter=null
         }else mesh(c,b,k,phase,rarity,filter=filter)
         // A few visible signs on the creature itself, not floating warning labels.
         if(illness==Illness.WHITE_SPOT){
@@ -178,14 +225,14 @@ class DetailedArt(private val context:Context?=null) {
                 circle(c,xx,yy,1.9f,0xe5f3eee1.toInt())
             }
         }
-        if(effects&&rarity.ordinal>=3){
-            val mark=rarity.tint;val n=if(rarity==Rarity.LEGENDARY)3 else 1
+        if(legendary){legendaryFront(c,k,effectTime,depthHaze,battery)}
+        else if(effects&&!battery&&rarity.ordinal>=3){
+            val mark=rarity.tint;val n=1
             for(i in 0 until n){
                 val xx=if(rarity==Rarity.UNCOMMON)sin(phase*.55f)*19f else -37f-i*7f+sin(phase*.33f+i)*5f;val yy=if(rarity==Rarity.UNCOMMON)-5f else sin(phase*.63f+i*2f)*(12f+i*1.8f)
                 val a=(70+58f*sin(phase*.7f+i)).toInt().coerceIn(0,160)
-                val r=if(rarity==Rarity.LEGENDARY)1.5f else 1.1f
+                val r=1.1f
                 circle(c,xx,yy,r,alpha(mark,a))
-                if(rarity==Rarity.LEGENDARY){line(c,alpha(mark,a),.65f){moveTo(xx-r*2,yy);lineTo(xx+r*2,yy);moveTo(xx,yy-r*2);lineTo(xx,yy+r*2)}}
             }
         }
         c.restore()

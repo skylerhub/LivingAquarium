@@ -70,7 +70,7 @@ class Art(private val context:Context?=null) {
     private val detailed=DetailedArt(context)
     private val supporterArt=PremiumDecorArt()
     private val oysterArt=OysterSpriteArt(context)
-    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness)
+    fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null,battery:Boolean=false,effectTime:Float=phase)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness,battery,effectTime)
     // One rig per species and fidelity tier, shared by all placed copies in
     // this renderer. Shop thumbnails stay static and never create rigs.
     private val plantRigs=Array(3){HashMap<String,PlantMotion.Rig>()}

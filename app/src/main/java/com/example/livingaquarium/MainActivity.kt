@@ -59,6 +59,7 @@ class MainActivity:Activity(){
     private lateinit var tankHint:TextView
     private lateinit var inspectButton:TextView
     private lateinit var feedButton:TextView
+    private lateinit var funFeedButton:TextView
     private lateinit var normalControls:LinearLayout
     private lateinit var editControls:LinearLayout
     private lateinit var storeButton:TextView
@@ -200,11 +201,14 @@ class MainActivity:Activity(){
         val controls=vertical(8).apply{background=bg(panel,23)}
         tankHint=text("Tap gold to collect · Tap water to feed",12f,muted).apply{gravity=Gravity.CENTER};controls.addView(tankHint);controls.addView(gap(6))
         normalControls=horizontal()
-        feedButton=action("Feed",true,cue=""){tank.feed()};addFlex(normalControls,feedButton,2)
-        inspectButton=action("Inspect"){tank.inspectMode=!tank.inspectMode;updateMode()}
-        addFlex(normalControls,inspectButton,2)
-        addFlex(normalControls,action("Decorate"){tank.startDecorating()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},2)
-        addFlex(normalControls,action("Wallpaper"){wallpaper()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},2)
+        feedButton=action("Feed",true,cue=""){tank.selectFeedMode(false);tank.feed()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8));contentDescription="Normal feed"}
+        addFlex(normalControls,feedButton,1)
+        funFeedButton=action("Fun feed",cue=""){tank.selectFeedMode(true);tank.feed()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8));contentDescription="Fun feed · unlimited play food"}
+        addFlex(normalControls,funFeedButton,1)
+        inspectButton=action("Inspect"){tank.inspectMode=!tank.inspectMode;updateMode()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))}
+        addFlex(normalControls,inspectButton,1)
+        addFlex(normalControls,action("Decorate"){tank.startDecorating()}.apply{textSize=11.5f;setPadding(dp(2),dp(8),dp(2),dp(8))},1)
+        addFlex(normalControls,action("Wallpaper"){wallpaper()}.apply{textSize=10.5f;setPadding(dp(1),dp(8),dp(1),dp(8))},1)
         controls.addView(normalControls)
         editControls=horizontal()
         addFlex(editControls,action("Items"){invCategory="Decor";show("Items")},2)
@@ -321,10 +325,13 @@ class MainActivity:Activity(){
         inspectButton.text=if(inspecting)"Done" else "Inspect"
         inspectButton.background=glassButton(if(inspecting)gold else 0xff276677.toInt())
         inspectButton.setTextColor(if(inspecting)navy else mint)
-        feedButton.isEnabled=!inspecting&&!editing
-        feedButton.isClickable=!inspecting&&!editing
-        feedButton.background=glassButton(if(inspecting||editing)0xff203e49.toInt() else mint)
-        feedButton.setTextColor(if(inspecting||editing)muted else navy)
+        for((button,isFun) in listOf(feedButton to false,funFeedButton to true)){
+            val enabled=!inspecting&&!editing
+            val chosen=tank.funFeedMode==isFun
+            button.isEnabled=enabled;button.isClickable=enabled
+            button.background=glassButton(if(!enabled)0xff203e49.toInt() else if(chosen)mint else 0xff276677.toInt())
+            button.setTextColor(if(!enabled)muted else if(chosen)navy else mint)
+        }
         storeButton.isEnabled=tank.canStoreSelection;storeButton.isClickable=tank.canStoreSelection
         storeButton.background=glassButton(if(tank.canStoreSelection)0xff276677.toInt() else 0xff203e49.toInt())
         storeButton.setTextColor(if(tank.canStoreSelection)mint else muted)
@@ -334,6 +341,7 @@ class MainActivity:Activity(){
             editing&&tank.selectedName!=null->"${tank.selectedName} · Drag · green = fits"
             editing->"Select and drag your decor or gear"
             inspecting->"Tap a fish to inspect · Feeding paused"
+            tank.funFeedMode->"Fun feed · Tap water · No XP or food cost"
             else->"Tap gold or gear · Tap water to feed"
         }
     }
@@ -1124,7 +1132,7 @@ class MainActivity:Activity(){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Living Plants Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Feeding & Legendary Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
@@ -1181,7 +1189,7 @@ class MainActivity:Activity(){
         display.addView(text("Wallpaper quality",15f,white,true));display.addView(gap(5))
         choices(display,listOf("Battery · 20" to 20,"Balanced · 30" to 30,"Smooth · 60" to 60),game.wallpaperFps){game.wallpaperFps=it}
         display.addView(text("Balanced is recommended; Smooth uses more battery.",12f,muted));display.addView(gap(12))
-        option(display,"Rarity glimmers","Decorative sparkle effects",game.rarityEffects){game.rarityEffects=it}
+        option(display,"Rarity glimmers","Legendary golden aura, shimmer and sparkle trail",game.rarityEffects){game.rarityEffects=it}
         option(display,"Water rays & lamp glow","Dim the classic scene and disable extra lighting",game.lightEffects){game.lightEffects=it}
         option(display,"Bubbles","Ambient and air-stone bubbles",game.bubbles){game.bubbles=it}
         option(display,"Living plants","Leaves and tentacles sway; the air pump strengthens the current",game.plantMotion){game.plantMotion=it}
