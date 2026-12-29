@@ -213,6 +213,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     private var knownGold=emptySet<String>()
     private var piles=emptyMap<Int,List<GoldDrop>>()
     private var last=SystemClock.elapsedRealtime()
+    private var plantCurrent=0f
     private var clock=0f;private var saveClock=0f;private var autoClock=0f;private var nextHabitatAttempt=0f
     private var sceneCache:Bitmap?=null;private var night=false;private var renderedTheme="";private var renderedLights=true
     private var rosterKey=""
@@ -677,6 +678,7 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
     }
     private fun step(dt:Float,w:Float,h:Float){
         clock+=dt;saveClock+=dt
+        plantCurrent=PlantMotion.ease(plantCurrent,PlantMotion.target("pump" in state.gear,state.pumpOn),dt)
         if(saveClock>=2f){
             saveClock=0f
             if(wallpaper){val active=Profiles.active(context);if(active!=state.master)switchProfile(active) else if(state.reload(false))syncFish()}
@@ -905,12 +907,13 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         // Varied plants and natural rock silhouettes instead of a row of identical plants.
         val shift=if(wallpaper).12f else 0f
         val still=wallpaper
+        val plantDetail=if(!wallpaper)2 else if(state.wallpaperFps==20)0 else 1
         if(chosen==Catalog.DEFAULT_BACKGROUND&&!art.hasClassicArtwork()){
-        art.decor(c,"plant",w*.045f,h*(.84f-shift),w*.26f,clock*.5f,still)
+        art.decor(c,"plant",w*.045f,h*(.84f-shift),w*.26f,clock*.5f,still,current=plantCurrent,animatePlants=state.plantMotion,plantDetail=plantDetail)
         art.decor(c,"wood",w*.19f,h*(.89f-shift),w*.25f,clock)
-        art.decor(c,"plant",w*.35f,h*(.89f-shift),w*.17f,clock*.5f+2,still)
+        art.decor(c,"plant",w*.35f,h*(.89f-shift),w*.17f,clock*.5f+2,still,current=plantCurrent,animatePlants=state.plantMotion,plantDetail=plantDetail)
         art.decor(c,"cave",w*.70f,h*(.91f-shift),w*.18f)
-        art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4,still)
+        art.decor(c,"plant",w*.93f,h*(.83f-shift),w*.29f,clock*.5f+4,still,current=plantCurrent,animatePlants=state.plantMotion,plantDetail=plantDetail)
         }
         // A localized glow follows the installed moonlight lamp, while its existing
         // ambient night palette remains a tank-wide effect.
@@ -951,13 +954,13 @@ class AquariumView(context:Context,private val wallpaper:Boolean):View(context) 
         for(node in renderNodes){
             val d=node.item
             if(d!=null){
-                val phase=if(PremiumDecorCollision.shaped(d.id))PremiumDecorMotion.phase(clock,d.x,d.y) else clock
+                val phase=if(d.id in PlantMotion.ids)PlantMotion.phase(clock,d.x,d.y) else if(PremiumDecorCollision.shaped(d.id))PremiumDecorMotion.phase(clock,d.x,d.y) else clock
                 art.decor(c,d.id,d.x*w,displayY(d.y)*h,objectSize(d.id,w),phase,if(SideDecor.isSide(d.id))wallpaper&&state.wallpaperFps==20 else wallpaper,d.x>.5f,
-                    when(d.id){"lamp"->state.lampOn;"premium_lantern"->d.lit;else->true},state.lightEffects)
+                    when(d.id){"lamp"->state.lampOn;"premium_lantern"->d.lit;else->true},state.lightEffects,plantCurrent,state.plantMotion,plantDetail)
             }
             else node.swimmer?.let{drawSwimmer(c,it,w,h)}
         }
-        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),if(PremiumDecorCollision.shaped(d.id))PremiumDecorMotion.phase(clock,d.x,d.y) else clock,false,d.x>.5f,when(d.id){"lamp"->state.lampOn;"premium_lantern"->d.lit;else->true},state.lightEffects)}
+        if(placementId!=null)draft?.let{d->art.decor(c,d.id,d.x*w,d.y*h,objectSize(d.id,w),if(d.id in PlantMotion.ids)PlantMotion.phase(clock,d.x,d.y) else if(PremiumDecorCollision.shaped(d.id))PremiumDecorMotion.phase(clock,d.x,d.y) else clock,false,d.x>.5f,when(d.id){"lamp"->state.lampOn;"premium_lantern"->d.lit;else->true},state.lightEffects,plantCurrent,state.plantMotion,plantDetail)}
         if(state.supporter&&state.lightEffects&&state.lightingPalette!=0){
             val tint=when(state.lightingPalette){1->0x2441efec;2->0x2cbb86fc;3->0x2ceeb34a;else->0}
             color(Color.WHITE);p.shader=LinearGradient(0f,0f,0f,h,intArrayOf(tint,tint and 0x00ffffff),null,Shader.TileMode.CLAMP)

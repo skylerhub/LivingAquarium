@@ -926,7 +926,8 @@ class MainActivity:Activity(){
             val glow=text("✓  $celebration",14f,gold,true).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(10),dp(8),dp(10));background=bg(0xff344b48.toInt(),14,gold);alpha=.35f}
             summary.addView(gap(9));summary.addView(glow);glow.animate().alpha(1f).setDuration(480L).start()
         }
-        p.addView(summary);p.addView(gap(16))
+        p.addView(summary);p.addView(gap(10))
+        p.addView(action("Invite friends · Share Game"){inviteFriends()});p.addView(gap(16))
         fun section(title:String,n:Int){
             p.addView(text("$title  ·  $n",16f,white,true));p.addView(gap(8))
         }
@@ -1089,11 +1090,41 @@ class MainActivity:Activity(){
         if(page=="Settings"){show(settingsReturn);return}
         settingsReturn=page;show("Settings")
     }
+    private fun inviteFriends(){
+        val content=vertical(16)
+        content.addView(text("Share Living Aquarium",18f,white,true));content.addView(gap(8))
+        content.addView(text("Invite friends to discover a relaxing aquarium and live wallpaper.",14f,muted))
+        content.addView(gap(10))
+        if(ShareGame.STORE_URL.isBlank()){
+            content.addView(text("Test build: shares a game introduction. The download link will be added after release.",13f,mint))
+            content.addView(gap(10))
+        }
+        val planned=vertical(12).apply{background=bg(panel,16)}
+        planned.addView(text("Invitation rewards · planned for v2.4",15f,white,true));planned.addView(gap(5))
+        planned.addView(text("80% Rare · 20% Epic",14f,Rarity.RARE.tint,true));planned.addView(gap(5))
+        planned.addView(text("Future verified invitations will award an unlocked species based on your level when your friend reaches Level 3.",13f,muted))
+        planned.addView(gap(5));planned.addView(text("Not active yet. Sharing now does not earn fish or gold.",13f,gold,true))
+        content.addView(planned)
+        AlertDialog.Builder(this).setTitle("Invite a friend").setView(content)
+            .setNegativeButton("Close",null)
+            .setPositiveButton("Share Game"){_,_->shareGame()}.show()
+    }
+    private fun shareGame(){
+        // The owner chooses a destination through Android's share sheet.
+        // No contacts, identifiers, save files or background sharing.
+        val intent=Intent(Intent.ACTION_SEND).apply{
+            type="text/plain"
+            putExtra(Intent.EXTRA_SUBJECT,"Living Aquarium")
+            putExtra(Intent.EXTRA_TEXT,ShareGame.message())
+        }
+        try{startActivity(Intent.createChooser(intent,"Share Living Aquarium"))}
+        catch(_:ActivityNotFoundException){toast("No sharing app available")}
+    }
     private fun settingsPage(p:LinearLayout){
         heading(p,"Settings","Make your aquarium feel like home.")
         val version=vertical(14).apply{background=bg(panel,22,0xff477784.toInt())}
         version.addView(text("Living Aquarium",19f,white,true));version.addView(gap(5))
-        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Economy & Rewards Update",16f,mint,true))
+        version.addView(text("Version ${BuildConfig.VERSION_NAME} · Living Plants Update",16f,mint,true))
         version.addView(gap(4));version.addView(text("Build ${BuildConfig.VERSION_CODE} · "+(if(game.master)"Master Test Aquarium" else if(BuildConfig.DEBUG)"Test build" else "Release"),12f,muted))
         p.addView(version);p.addView(gap(12))
         p.addView(action("‹  Back to $settingsReturn"){show(settingsReturn)});p.addView(gap(12))
@@ -1153,6 +1184,7 @@ class MainActivity:Activity(){
         option(display,"Rarity glimmers","Decorative sparkle effects",game.rarityEffects){game.rarityEffects=it}
         option(display,"Water rays & lamp glow","Dim the classic scene and disable extra lighting",game.lightEffects){game.lightEffects=it}
         option(display,"Bubbles","Ambient and air-stone bubbles",game.bubbles){game.bubbles=it}
+        option(display,"Living plants","Leaves and tentacles sway; the air pump strengthens the current",game.plantMotion){game.plantMotion=it}
         val gearBox=section("Wallpaper equipment")
         gearBox.addView(text("Hide individual devices without changing their benefits. Gear stays visible in the playable tank.",12f,muted));gearBox.addView(gap(8))
         val visibility=horizontal()
@@ -1172,6 +1204,8 @@ class MainActivity:Activity(){
         if(HealthAlerts.enabled(this)&&!HealthAlerts.allowed(this)){
             healthBox.addView(action("Open Android notification settings"){try{startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}catch(_:Exception){toast("Open Android Settings > Apps > Living Aquarium")}})
         }
+        val community=section("Community")
+        link(community,"Invite friends · Share Game"){inviteFriends()}
         val general=section("Game & saves")
         link(general,"Set live wallpaper"){wallpaper()}
         link(general,"Relaxation mode · Hide controls"){enterRelaxation()}

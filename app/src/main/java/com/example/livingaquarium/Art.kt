@@ -71,16 +71,17 @@ class Art(private val context:Context?=null) {
     private val supporterArt=PremiumDecorArt()
     private val oysterArt=OysterSpriteArt(context)
     fun fish(c:Canvas,kind:Int,x:Float,y:Float,size:Float,phase:Float,face:Float=1f,tilt:Float=0f,rarity:Rarity=Rarity.COMMON,effects:Boolean=true,wallpaper:Boolean=false,depthHaze:Float=0f,condition:Float=0f,illness:Illness?=null)=detailed.fish(c,kind,x,y,size,phase,face,tilt,rarity,effects,wallpaper,depthHaze,condition,illness)
-    private val sideMesh=FloatArray(2*7*9)
-    private val simpleMesh=FloatArray(2*3*5)
-    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false,mirror:Boolean=false,lit:Boolean=true,effects:Boolean=true){
+    // One rig per species and fidelity tier, shared by all placed copies in
+    // this renderer. Shop thumbnails stay static and never create rigs.
+    private val plantRigs=Array(3){HashMap<String,PlantMotion.Rig>()}
+    fun decor(c:Canvas,id:String,x:Float,y:Float,size:Float,t:Float=0f,still:Boolean=false,mirror:Boolean=false,lit:Boolean=true,effects:Boolean=true,current:Float=0f,animatePlants:Boolean=true,plantDetail:Int=2){
         val r=size*DecorHabitat.scale(id)*.5f
         // A static open thumbnail uses the identical open pose. All actual
         // animation, including fully open and shut, reads from one atlas.
         if(id=="premium_oyster"&&t!=0f&&oysterArt.draw(c,x,y,r,t))return
         val sprite=decorImage(id)
         if(sprite==null){
-            detailed.objectArt(c,id,x,y,size,t,still)
+            detailed.objectArt(c,id,x,y,size,t,still||(!animatePlants&&id in PlantMotion.ids))
             if(id=="lamp"&&!lit){
                 // Dim the individual lenses; the cached scene crossfades separately.
                 fill(0xcd263442.toInt())
@@ -91,39 +92,22 @@ class Art(private val context:Context?=null) {
             return
         }
         fill(Color.WHITE)
-        if(SideDecor.isSide(id)){
-            val saved=c.save();c.translate(x,y);if(mirror)c.scale(-1f,1f)
-            if(t==0f)c.drawBitmap(sprite,null,RectF(-r,-r,r,r),p)
-            else {
-                val cols=if(still)2 else 6;val rows=if(still)4 else 8;val mesh=if(still)simpleMesh else sideMesh
-                var i=0
-                for(j in 0..rows)for(k in 0..cols){
-                    val u=k.toFloat()/cols;val v=j.toFloat()/rows
-                    val free=if(id=="moss")max(u,v) else max(u,1f-v)
-                    val swing=sin(t*.86f+u*2f+v*1.9f+x*.012f)*r*.065f*free*free
-                    mesh[i++]=-r+2*r*u+swing
-                    mesh[i++]=-r+2*r*v+cos(t*.65f+u*2f)*r*.025f*free*free
+        if(id in PlantMotion.ids){
+            val saved=c.save()
+            c.translate(x,y);if(SideDecor.isSide(id)&&mirror)c.scale(-1f,1f)
+            if(!animatePlants||t==0f){
+                c.drawBitmap(sprite,null,RectF(-r,-r,r,r),p)
+            }else{
+                val detail=plantDetail.coerceIn(0,2)
+                val rig=plantRigs[detail].getOrPut(id){
+                    PlantMotion.Rig(id,PlantMotion.columns(detail),PlantMotion.rows(detail))
                 }
-                c.drawBitmapMesh(sprite,cols,rows,mesh,0,null,0,p)
+                c.drawBitmapMesh(sprite,rig.cols,rig.rows,rig.write(r,t,current),0,null,0,p)
             }
             c.restoreToCount(saved)
         }else when(id){
             "premium_crystal"->supporterArt.crystal(c,sprite,x,y,r,t,effects)
             "premium_lantern"->supporterArt.lantern(c,sprite,x,y,r,t,lit,effects)
-            "premium_anemone"->{
-                // Let the pink tentacle tips drift; the anchor and stone base
-                // stay fixed, and its collision outline remains stationary.
-                val cols=if(still)2 else 6;val rows=if(still)4 else 8
-                val mesh=if(still)simpleMesh else sideMesh
-                var i=0
-                for(j in 0..rows)for(k in 0..cols){
-                    val u=k.toFloat()/cols;val v=j.toFloat()/rows
-                    val free=(sin(PI.toFloat()*v).coerceAtLeast(0f)*((u-.27f)/.73f).coerceIn(0f,1f)*((v-.25f)/.40f).coerceIn(0f,1f)*((.87f-v)/.20f).coerceIn(0f,1f))
-                    mesh[i++]=x-r+2*r*u+sin(t*.95f+u*3f+v*3f)*r*.065f*free
-                    mesh[i++]=y-r+2*r*v+cos(t*.76f+u*2f)*r*.025f*free
-                }
-                c.drawBitmapMesh(sprite,cols,rows,mesh,0,null,0,p)
-            }
             else->c.drawBitmap(sprite,null,RectF(x-r,y-r,x+r,y+r),p)
         }
     }

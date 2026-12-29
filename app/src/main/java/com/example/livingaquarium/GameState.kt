@@ -37,6 +37,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
     val discovered=mutableSetOf<String>()
     var tutorialStep=-1;private set
     var tutorialReward=false;private set
+    var plantMotion=true
     var rarityEffects=true
     var lightEffects=true
     var bubbles=true
@@ -233,12 +234,12 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         simulatedAt=now;currentJson=marker;if(!readOnly)save();return true
     }
     fun toJson():JSONObject{
-        val o=JSONObject().put("schema",28).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
+        val o=JSONObject().put("schema",29).put("masterProfile",master).put("level",level).put("xp",xp).put("coins",coins).put("feeds",feeds).put("premium",premium).put("quality",quality.toDouble())
             .put("premiumSelected",premiumSelected).put("fps",fps).put("lampOn",lampOn).put("autoOn",autoOn).put("collectorOn",collectorOn).put("pumpOn",pumpOn).put("lastSeenUnlockLevel",lastSeenUnlockLevel)
             .put("nextId",nextId).put("simulatedAt",simulatedAt).put("inventory",JSONObject(inventory as Map<*,*>))
             .put("backgroundId",backgroundId).put("backgrounds",JSONArray(ownedBackgrounds.toList()))
             .put("discovered",JSONArray(discovered.toList())).put("tutorialStep",tutorialStep).put("tutorialReward",tutorialReward)
-            .put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
+            .put("plantMotion",plantMotion).put("rarityEffects",rarityEffects).put("lightEffects",lightEffects).put("bubbles",bubbles).put("wallpaperFps",wallpaperFps)
             .put("hiddenWallpaperGear",JSONArray(hiddenWallpaperGear.toList())).put("musicVolume",musicVolume).put("effectsVolume",effectsVolume)
             .put("rewardAnimations",rewardAnimations).put("rewardSounds",rewardSounds).put("rewardHaptics",rewardHaptics).put("skipPurchaseAnimation",skipPurchaseAnimation)
             .put("masterSupporter",masterSupporter&&master).put("testReceipt",testReceipt&&master).put("starterGranted",starterGranted&&master)
@@ -261,7 +262,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         quality=safeFloat(o.optDouble("quality",100.0),100f)
         premiumSelected=o.optBoolean("premiumSelected");fps=if(o.optInt("fps",60)==30)30 else 60;lampOn=o.optBoolean("lampOn");autoOn=o.optBoolean("autoOn",true);collectorOn=o.optBoolean("collectorOn");pumpOn=o.optBoolean("pumpOn",true);lastSeenUnlockLevel=o.optInt("lastSeenUnlockLevel",level).coerceIn(1,level)
         tutorialStep=o.optInt("tutorialStep",-1).coerceIn(-1,10);tutorialReward=o.optBoolean("tutorialReward")
-        rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=o.optInt("wallpaperFps",30).takeIf{it in listOf(20,30,60)} ?: 30
+        plantMotion=o.optBoolean("plantMotion",true);rarityEffects=o.optBoolean("rarityEffects",true);lightEffects=o.optBoolean("lightEffects",true);bubbles=o.optBoolean("bubbles",true);wallpaperFps=o.optInt("wallpaperFps",30).takeIf{it in listOf(20,30,60)} ?: 30
         masterSupporter=master&&o.optBoolean("masterSupporter");testReceipt=master&&o.optBoolean("testReceipt");starterGranted=master&&o.optBoolean("starterGranted")
         aquariumName=if(supporter)o.optString("aquariumName").take(24) else ""
         lightingPalette=if(supporter)o.optInt("lightingPalette").coerceIn(0,3) else 0
@@ -541,7 +542,7 @@ class GameState(context:Context,private val readOnly:Boolean=false,requestedMast
         level=50;xp=0;coins=100000000;feeds=1000000;premium=1000000;quality=100f
         pets.clear();inventory.clear();placements.clear();gear.clear();gearPositions.clear();seen.clear();seenRarities.clear();discovered.clear();claimed.clear();earnedAwards.clear();drops.clear();ownedBackgrounds.clear();nextId=1
         eaten=0;purchases=0;placed=0;cleaned=0;collected=0;lastDaily="";message=null
-        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;rarityEffects=true;lightEffects=true;bubbles=true;hiddenWallpaperGear.clear();rewardAnimations=true;rewardSounds=true;rewardHaptics=false;skipPurchaseAnimation=false;musicVolume=40;effectsVolume=70
+        tutorialStep=10;tutorialReward=false;premiumSelected=false;fps=60;wallpaperFps=30;plantMotion=true;rarityEffects=true;lightEffects=true;bubbles=true;hiddenWallpaperGear.clear();rewardAnimations=true;rewardSounds=true;rewardHaptics=false;skipPurchaseAnimation=false;musicVolume=40;effectsVolume=70
         val now=System.currentTimeMillis();simulatedAt=now
         for(k in Catalog.fish.indices.filter{allowed(it.toString())})for(r in Rarity.values())createPet(k,r,k==0,now)
         for(item in Catalog.other.filter{allowed(it.id)})when(item.group){"Decor","Medicine"->inventory[item.id]=999;"Gear"->gear.add(item.id)}
